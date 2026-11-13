@@ -1854,8 +1854,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tidetable", description="TideTable CLI")
     parser.add_argument("--version", action="version", version=f"tidetable {__version__}")
     parser.add_argument("--server", metavar="URL",
-                        help="Run against a `tidetable serve` hub (default: $TIDETABLE_SERVER). "
-                             "The todo_file argument is then a project slug")
+                        help="Run against a `tidetable serve` hub (default: $TIDETABLE_SERVER, unless "
+                             "todo_file is an existing file). The todo_file argument is then "
+                             "a project slug")
     parser.add_argument("--token", metavar="TOKEN",
                         help="Bearer token for --server (default: $TIDETABLE_TOKEN)")
     parser.add_argument("--local", action="store_true",
