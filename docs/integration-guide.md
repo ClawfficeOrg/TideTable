@@ -28,7 +28,10 @@ worktree. Harness sidebars (Paseo `server`/`token` settings, or exported
 pi) read the hub's `/api/<slug>/sidebar`.
 
 Output is the hub's JSON; exit codes match the local commands. Use `--local`
-to ignore `$TIDETABLE_SERVER` for one call. The hub must be reachable over
+to ignore `$TIDETABLE_SERVER` for one call. A server that only comes from the
+environment is also ignored when `todo_file` is an existing file, so a path
+still means a local file with the variable exported; pass `--server`
+explicitly to send a name that is also a file as a slug. The hub must be reachable over
 HTTPS with the bearer token — the API is never exposed unauthenticated.
 
 ## Standalone Usage

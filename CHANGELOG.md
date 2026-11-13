@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An exported `TIDETABLE_SERVER` no longer turns a todo path into a hub
+  slug.** With the server only inherited from the environment, `tidetable
+  tkrun kill path/to/todo.json` run from another directory treated the path as
+  a slug, resolved the repo to the cwd and wrote STOP/KILL sentinels into
+  whatever repo you were standing in; the main CLI sent the path to the hub as
+  an unknown slug. An env-only server (`TIDETABLE_SERVER` or
+  `TASKERKEEPER_SERVER`) is now ignored when `todo_file` is an existing file,
+  the rule the Paseo sidebar already used. An explicit `--server` still wins,
+  and the runner's own hub-mode CLI calls now pass it explicitly.
 - **The opencode adjudicator bridge now loads in any repo.** The runner pointed
   `opencode.json` at `<worktree>/integrations/opencode/tk-adjudicator.ts`, which
   only exists in TideTable's own checkout. A copy now ships in the package

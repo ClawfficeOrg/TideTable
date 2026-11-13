@@ -782,7 +782,9 @@ class Runner:
         env = {"TIDETABLE_OWNER": self.owner, "TASKERKEEPER_OWNER": self.owner}
         head: list[str] = []
         if self.hub:
-            env["TIDETABLE_SERVER"] = self.hub["server"]
+            # Explicit --server: an env-only one yields to a slug that names a file in the repo.
+            # The token stays in the environment, out of argv and `ps`.
+            head = ["--server", self.hub["server"]]
             env["TIDETABLE_TOKEN"] = self.hub.get("token", "")
         else:
             head = ["--local"]    # a $TIDETABLE_SERVER in the environment must not hijack a path
@@ -1807,7 +1809,10 @@ def hub_for(args) -> dict | None:
     """The hub to run against, or None for a local todo file.
 
     Hub mode = a server is configured (`--server` / `$TIDETABLE_SERVER`) and
-    `--local` is absent; `todo_file` is then the project slug.
+    `--local` is absent; `todo_file` is then the project slug. An env-only
+    server yields to a `todo_file` that is an existing file
+    (`remote.server_url`), so `tkrun kill path/to/todo.json` from another
+    directory acts on that file's repo, not on the cwd's.
     """
     from tidetable import remote
 
