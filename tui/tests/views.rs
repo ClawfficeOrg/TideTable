@@ -772,6 +772,33 @@ fn narrow_width_puts_detail_under_the_list_wide_puts_it_beside() {
 }
 
 #[test]
+fn a_dialog_swallows_clicks_and_wheel_instead_of_passing_them_through() {
+    let mut a = app(ModeArg::Standard);
+    a.on_key(key(KeyCode::Char('d')));
+    let _ = render(&mut a, 100, 30);
+    assert!(a.dialog.is_some());
+    let tab = a
+        .hits
+        .iter()
+        .find(|(_, h)| *h == Hit::Tab(Tab::Done))
+        .expect("tab rect")
+        .0;
+    let row = a
+        .hits
+        .iter()
+        .find(|(_, h)| *h == Hit::Row(1))
+        .expect("row rect")
+        .0;
+    a.on_mouse(click(tab.x + 1, tab.y));
+    a.on_mouse(click(row.x + 2, row.y));
+    a.on_mouse(mouse(MouseEventKind::ScrollDown, 5, 5));
+    assert_eq!(a.tab, Tab::Now, "click on a tab behind the box");
+    assert_eq!(a.selected_index(Tab::Now), 0, "click on a row behind the box");
+    assert!(!a.dragging, "click near the divider must not start a drag");
+    assert!(a.dialog.is_some());
+}
+
+#[test]
 fn dragging_the_divider_moves_the_split_and_clamps() {
     let mut a = app(ModeArg::Standard);
     render(&mut a, 140, 40);

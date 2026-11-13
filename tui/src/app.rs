@@ -636,6 +636,12 @@ impl App {
     }
 
     pub fn on_mouse(&mut self, m: MouseEvent) {
+        // The dialog is modal for keys, so it is modal for the pointer too: its rect is
+        // drawn over the list, and the rects under it are still live. Without this guard a
+        // click lands on the tab or row behind the box, which reads as a click falling through.
+        if self.dialog.is_some() {
+            return;
+        }
         match m.kind {
             MouseEventKind::ScrollDown => self.move_sel(1),
             MouseEventKind::ScrollUp => self.move_sel(-1),

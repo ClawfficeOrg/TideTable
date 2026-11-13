@@ -192,6 +192,15 @@ project slug from the argument, `$TIDETABLE_PROJECT`, `.tidetable/config.json`, 
 loop instead of backing off. A test greps the data layer for write APIs. A new hub read goes in
 `remote.ROUTES` and `serve.ROUTES` with a `TestRemoteClient` test.
 
+**Do not hand-roll a ratatui widget before checking the index.** Read
+`../clawffice/clawffice-design/skills/ratatui-modern-ui/SKILL.md` §6 (component index: built-in,
+third-party, ratcn) before writing a widget or a pointer handler. Ratatui built-ins are render-only
+and never hit-test; a stateful crate (`tui-widget-list`, `ratatui-textarea`) owns its own hit test,
+so prefer it. When chrome must stay hand-rolled (tabs, dividers, the confirm dialog), the stored
+rects are a z-ordered layer stack tested top-down, and an overlay layer absorbs mouse events — a
+flat `Vec<(Rect, Hit)>` lets a click on a dialog land on the row behind it. A new crate is named,
+with its index row, in the commit message.
+
 **Every behavior change gets a test.** `tests/test_cli.py` is stdlib
 `unittest`, so it runs with no dev dependencies. Keep it that way.
 
