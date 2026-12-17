@@ -47,6 +47,14 @@ run.
    | failed | FAILED, no result line, timeout, gate failed, DONE with no changes | work stashed (`tkrun <date> <id> failed`), task back to pending |
    | skipped | needs a human and changed nothing; provider out of quota | task back to pending or never claimed |
 
+   An error after the claim (a repo that tracks its own `opencode.json`, an
+   unwritable `--events` path, a failed stash or commit) aborts the run, but
+   first resets the task to pending (`RELEASED <id>` in the log). Its uncommitted
+   work stays in the worktree. On a hub the runner commits before it sends
+   `done` or `look-defer`, so the hub never says done for work that was not
+   committed; locally `done` goes first, because the todo change belongs in the
+   task's commit.
+
 ## Running one task
 
 `--task ID` (repeatable) runs only the named tasks, which must be pending and
@@ -169,8 +177,16 @@ with a vendored sibling lives in Zoid's `examples/specttyr`.
 - A `STOP` or `KILL` file already on disk when a run starts is left over from an
   earlier run: the runner removes it and says so, rather than ending the new run
   before its first task.
-- After a hard kill the task stays `in_progress` with uncommitted changes in the
-  worktree; `tidetable reset` it there and inspect `git status`.
+- After a hard kill, or Ctrl-C, the task stays `in_progress` with uncommitted
+  changes in the worktree; `tidetable reset` it there and inspect `git status`.
+  Any other abort releases the claim itself (see Per task).
+- An agent or gate command that hits its time limit is tree-killed, and the
+  runner waits on the process, not on its output pipe. A daemon it started that
+  still holds stdout (a build server, a detached MCP server) can no longer hang
+  the run: the pipes get a few seconds to drain, and the transcript notes that
+  something still held them.
+- The decision service answers each hook on its own; a malformed request or
+  verdict is a deny, never the end of the service.
 
 ## Morning
 
@@ -200,9 +216,9 @@ New names: `.tidetable/tkrun.json`, `.tkrun/`, branch `tkrun/<date>`, worktree
 
 ## Known risks
 
-- Agents are not sandboxed beyond the tool allowlists. Shell allowlists are
-  prefix rules and build/test commands run code the agent wrote: treat the
-  branch as untrusted until reviewed.
+- Agents are not sandboxed beyond the tool allowlists. The shell lists are
+  checked per sub-command (see `docs/permissions.md`), but build/test commands
+  run code the agent wrote: treat the branch as untrusted until reviewed.
 - opencode's `--auto` approves everything not explicitly denied (edits
   anywhere in the repo, web fetches). A leftover `opencode.json` after a hard
   kill also restricts your interactive opencode there; delete it.

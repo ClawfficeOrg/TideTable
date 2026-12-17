@@ -255,8 +255,9 @@ What changed in one long dogfooding session driving Swaygent with
   fallbacks. `stop` is
   cooperative (a `STOP` sentinel checked between tasks); `kill` is a hard stop
   (writes `KILL` *and* tree-kills the runner PID so a mid-task agent dies too).
-  Claims are left to expire rather than edited, because the supervisor, not the
-  agent, owns tidetable state. A gray-zone command is either adjudicated (with
+  After a kill, claims are left to expire rather than edited, because the
+  supervisor, not the agent, owns tidetable state. Any other abort after a claim
+  resets the task to pending before the run ends (`release_after_abort`). A gray-zone command is either adjudicated (with
   `adjudicator.enabled`) or prompted to the person; it is never silently run.
 - **Leased lanes never book.** `lanes` only reads `GET /reservations`; keys come
   from the environment (`infisical run`), and the generated `opencode.json` holds
@@ -264,7 +265,7 @@ What changed in one long dogfooding session driving Swaygent with
   closes is not interrupted — only the *next* task reroutes to `fallback`.
 - **A Rust core may replace everything under TKRun, but `tkrun.py` stays
   Python.** The seam is already a process boundary: `Runner.tk()` shells out to
-  `python -m tidetable` at eleven call sites, six distinct commands (`ready`,
+  `python -m tidetable` at twelve call sites, six distinct commands (`ready`,
   `list`, `start`, `done`, `look-defer`, `reset`), so a Rust core only changes
   that one line. Python is kept for TKRun because it is intentionally unstable
   and the edit-run cycle is worth more there than the type safety.

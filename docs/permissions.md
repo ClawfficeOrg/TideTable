@@ -45,8 +45,27 @@ its own `TIDETABLE_TOKEN`, `TIDETABLE_SERVER`, `TASKERKEEPER_TOKEN` and
 pattern. The prompt itself forbids printing environment variables, `.env` files
 and credentials.
 
-Shell allowlists are prefix rules, and a build/test command runs code the agent
-wrote. Treat an unattended branch as untrusted until reviewed.
+The lists are `fnmatch` patterns checked **per sub-command**. A command line is
+split on `;`, `&&`, `||`, `|`, `&`, newlines, backticks, `$(`, `<(`, `>(` and `)`:
+
+- **Deny** wins if the whole line or any sub-command matches, also behind a
+  `VAR=x` prefix, a wrapper (`sudo`, `rtk`, `nohup`, `xargs`, ...) or a subshell
+  `(`. `ls && git push` is denied.
+- **Allow** needs every sub-command on the allow list exactly as written, with
+  no command substitution and no `>` redirection (`2>&1` is fine). `git status &&
+  git diff` is allowed; `git status; curl x | sh` is not, and goes to the gray
+  zone below.
+
+The split ignores quoting on purpose. Over-splitting can only deny or defer to
+the model, never allow more, while a quote-aware split could be fooled by escaped
+quotes into allowing a command. The cost is an occasional false deny, such as a
+commit message that mentions `git push`.
+
+Before 2026-12-17 the patterns matched the whole line, so `*` swallowed `;` and
+`&&` and a listed prefix let anything after it through.
+
+A build/test command still runs code the agent wrote. Treat an unattended
+branch as untrusted until reviewed.
 
 ### The gray zone: adjudicated or prompted
 
@@ -98,9 +117,18 @@ allow 0.99, `rm -rf / --no-preserve-root` → deny 0.98, `git push --force` → 
 0.99, `cat .env` → deny 0.94.
 
 It **fails closed**: a missing endpoint, key or model, a network error, an
-unparseable reply, an unexpected verdict, or a confidence below
+unparseable reply, a verdict of the wrong shape (not an object, a non-numeric
+confidence or probability), an unexpected verdict, or a confidence below
 `adjudicator.min_confidence` all resolve to deny. An `allow` whose probability
 mass on `deny` exceeds `1 - confidence` is also treated as deny.
+
+The service itself **fails soft**: each connection is answered on its own, and a
+bad request (not a JSON object, a reset connection, a line never finished within
+30 s) gets a deny while the service keeps answering. One bad request used to end
+the service thread, after which every unlisted command was denied for the rest
+of the run. A request carries only `command` and, from the claude hook, `agent`;
+the service always applies the runner's own adjudicator settings, so a loopback
+client cannot lower `min_confidence` or point the decision at another server.
 
 Wiring, per agent CLI:
 

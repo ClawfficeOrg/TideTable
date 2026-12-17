@@ -2,6 +2,10 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
+**Status (2026-12-17):** H1, H2, H3, M1, M2, M8, M9 and M11 are fixed, each marked
+below with its helper and test. The two AGENTS.md notes under Check results are
+fixed too. Next in the suggested order: M15 and M16.
+
 ## Scope and method
 
 - **Read in full by the main reviewer:** `tidetable/serve.py`, `jsonio.py`, `tokens.py`,

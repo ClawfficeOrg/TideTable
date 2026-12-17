@@ -289,10 +289,16 @@ them.
 | `done` on a task with unmet prerequisites, no `--force` | `1` |
 | `done` on a live claim held by someone else, no `--force` | `1` |
 | `start` on a task already `done` | `1` |
+| `start` on a task that is `needs_human_look`, `cancelled` or `moved` | `1` |
 | `start` with a live lease held by another owner | `1` |
 | `start` re-run by the same owner while in progress | `0`, `refreshed: true` |
 | `start` on a task whose prerequisites are unmet, no `--force` | `1`, `blocked by:` wording |
-| `look-defer` on an `in_progress` task | `0`, releases the claim || `start` with unmet prerequisites, no `--force` | `1` |
+| `look-defer` on an `in_progress` task | `0`, releases the claim |
+| `look-defer` on a live claim held by someone else, no `--force` | `1` |
+| `look-defer` with unmet prerequisites, no `--force` | `1` |
+| `look-defer` on a `cancelled` or `moved` task | `1`, even with `--force` |
+| `status` to anything but `cancelled` or `moved` | `2` (argparse choices) |
+| `status` on a live claim held by someone else, no `--force` | `1` |
 | `look-clear` on a task not in `needs_human_look` | `1` |
 | unknown task id | `1` |
 
@@ -330,6 +336,16 @@ Pass --force to mark it done anyway.
 
 Note `start` says `blocked by:` while `done` says `has unmet prerequisites:`.
 Both texts are in the log history, so the asymmetry has to be preserved.
+`look-defer` uses `done`'s wording, ending `Pass --force to defer it anyway.`, and
+for a claim `Error: task 4.0.3 is held by a@b until <lease>, not <owner>.`
+followed by `Pass --force to defer someone else's claim.`
+
+`start` on a task it may not start (added 2026-12-17):
+
+```
+Error: task 4.0.3 is waiting for a human look. Use look-clear, or look-clear --reject to reopen it.
+Error: task 4.0.5 is cancelled. Use reset to reopen it.
+```
 
 ```
 Task 4.0.1 is already done.

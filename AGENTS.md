@@ -39,12 +39,16 @@ docs/                                  philosophy, integration-guide, memory, mo
 ## Commands you will need
 
 ```bash
-python -m unittest discover -s tests -v     # the whole suite, under a second
+python -m unittest discover -s tests -v     # the whole suite, ~5 minutes (tkrun's are slow)
 tidetable agents show                    # resolved tier -> provider/model
 tidetable validate examples/simple-project.json
 pip install .                               # non-editable install must keep working
 (cd tui && cargo test && cargo clippy --all-targets -- -D warnings)   # when tui/ changed
 ```
+
+The tkrun tests spawn `python -m tidetable` from a temp directory, so the package
+must be importable there: `pip install .` first, or set `PYTHONPATH` to the
+checkout. Without it about 55 tests fail with `No module named tidetable`.
 
 Run both before claiming any change works. `pip install .` matters because the
 schema is package data; a change that moves it out of `tidetable/` bricks
@@ -154,6 +158,14 @@ allowed in exactly that module: it never imports an SDK or reads an API key
 logic may depend on it. It must never touch the base branch, push, or tag; the
 runner, not the agent, owns git history and tidetable state. Everything
 repo-specific belongs in `<repo>/.tidetable/tkrun.json`, never in code.
+
+Three things it must keep doing, each fixed after it stranded a run:
+`run_proc` waits on the process, never on pipe EOF (a daemon that inherits stdout
+hung the run); the adjudicator service answers each connection in isolation and
+only with the runner's own settings (one bad request ended it); and an exception
+after `tk start` resets the task before the run aborts, with a hub `done` or
+`look-defer` sent only after the commit. The shell lists are matched per
+sub-command; a fast-path allow needs every sub-command listed as written.
 
 **The old name keeps working.** The runner was `overnight` before 0.11.
 `overnight` stays a subparser alias, `tidetable/overnight.py` is a shim that
