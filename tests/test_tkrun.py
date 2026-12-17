@@ -717,6 +717,26 @@ class TKRunRunTests(unittest.TestCase):
         self.assertEqual(s.status("1.1"), "done")
         self.assertEqual(s.status("1.2"), "pending")
 
+    def test_stop_during_a_task_that_then_fails_still_ends_the_run(self):
+        # The cleanup crew's loop used to consume the sentinel as its own exit
+        # condition, so the main loop never saw it and started the next task.
+        s = self.scratch(tasks=2)
+        gate = "import os, sys; sys.exit(0 if os.path.exists('fixed.txt') else 1)"
+        s.set_config({"gate": [{"name": "gate", "cmd": [sys.executable, "-c", gate]}],
+                      "review": {"enabled": False}})
+        log = s.root.parent / "agents.log"
+        for name in ("STOP", "KILL"):
+            with self.subTest(sentinel=name):
+                sentinel = s.root / ".tkrun" / name
+                sentinel.parent.mkdir(exist_ok=True)
+                code, out = s.run("done", "--hours", "1", STUB_REPAIR="none",
+                                  STUB_LOG=str(log), STUB_SENTINEL=str(sentinel))
+                self.assertIn(f"END ({name} file)", out)
+                self.assertFalse(log.exists(), "the cleanup crew ran after the halt request")
+                self.assertFalse(sentinel.exists())
+                self.assertEqual(s.status("1.1"), "pending")
+                self.assertEqual(s.status("1.2"), "pending")
+
     def test_kill_file_written_during_a_task_ends_the_run_after_it(self):
         s = self.scratch(tasks=2)
         kill = s.root / ".tkrun" / "KILL"

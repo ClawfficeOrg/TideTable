@@ -63,7 +63,8 @@ left unattended, which is what both are for.
 - Not checked: whether the agent CLIs' own permission rules split sub-commands and still
   catch the second half.
 
-**H3. `tkrun stop` during a failing task is swallowed.**
+**H3. `tkrun stop` during a failing task is swallowed.** *Fixed 2026-12-17:
+`Runner.halt_pending`, test `test_stop_during_a_task_that_then_fails_still_ends_the_run`.*
 `tidetable/tkrun.py:1543`, `1566`, `1825-1828`
 
 - `halt_request()` deletes the STOP/KILL sentinel and returns why. The two repair loops call

@@ -1270,7 +1270,7 @@ REVIEW_RESULT: FAIL <short reasons, ';'-separated>
                         return {"status": "limited", "res": res, "transcript": tr}
                     self.log(f"RATE LIMIT {provider} on {label}; sleeping until {until:%H:%M:%S}")
                     while datetime.now() < until:
-                        if self.stop_file.exists() or self.kill_file.exists():
+                        if self.halt_pending():
                             return {"status": "stop", "res": res, "transcript": tr}
                         time.sleep(max(1, min(60, (until - datetime.now()).total_seconds())))
                     resume = True
@@ -1540,7 +1540,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
             return None
         provider, model, attempts = target
         for n in range(1, attempts + 1):
-            if provider in self.exhausted or datetime.now() >= self.deadline or self.halt_request():
+            if provider in self.exhausted or datetime.now() >= self.deadline or self.halt_pending():
                 break
             prompt = self.build_repair_prompt(task, why, n, attempts, transcript)
             parsed = self.repair_attempt(task, provider, model, prompt, n, attempts, head0, why)
@@ -1563,7 +1563,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
         provider, model, attempts = target
         tid = task["id"]
         for n in range(1, attempts + 1):
-            if provider in self.exhausted or datetime.now() >= self.deadline or self.halt_request():
+            if provider in self.exhausted or datetime.now() >= self.deadline or self.halt_pending():
                 break
             prompt = self.build_repair_prompt(task, why, n, attempts)
             parsed = self.repair_attempt(task, provider, model, prompt, n, attempts, head0, f"gate: {why}")
@@ -1815,8 +1815,20 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
             self.todo = self.wt_path / self.todo_rel
             self.todo_paths = [self.todo_rel, self.todo_rel + ".events.jsonl"]
 
+    def halt_pending(self) -> bool:
+        """True when a STOP/KILL sentinel is waiting. Leaves it in place.
+
+        For checks inside a task (the cleanup crew, a usage-limit sleep): they
+        only need to get out of the way. Consuming the sentinel there hid it
+        from the main loop, which then started the next task.
+        """
+        return self.kill_file.exists() or self.stop_file.exists()
+
     def halt_request(self) -> str | None:
         """Consume a STOP/KILL sentinel if present; None otherwise.
+
+        Only the main loops call this, between tasks: the caller must end the
+        run with the reason it returns. Anywhere else use `halt_pending`.
 
         KILL is the hard stop: `tkrun kill` also tree-kills the runner, so
         reaching here with KILL set means the signal missed and the run must

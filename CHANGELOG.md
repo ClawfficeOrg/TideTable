@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tkrun stop` during a task that then failed was ignored.** The cleanup crew's loop consumed the STOP (or KILL) sentinel as its own exit condition, so the main loop never saw it and the run went on to the next task. In-task checks now only look at the sentinel; the main loop consumes it and ends the run.
 - **`GET /api/stream` is token-scoped.** A machine token minted for one project could read every project's events, because the stream route has no slug for the auth gate to check. It now needs the `read` scope, gets only its own projects when it names none, and is refused with a 403 when `?slugs=` names one it does not hold. The shared `TK_API_TOKEN` still sees all.
 - The TUI stops retrying on a hub 401 or 403 and says what to change (`token rejected · set $TIDETABLE_TOKEN`, `no access to this project`) instead of backing off forever.
 - **Hub writes carry a base and a stale one is refused.** `POST /api/<slug>/start`, `/done`, `/reset` and `/status` took a `base` (the hub's event count when the caller decided) and answered `409 {"conflict": true, "task", "base", "current"}` when that task changed after it, without applying the write. A duplicate `done` still returned `already_done`.
