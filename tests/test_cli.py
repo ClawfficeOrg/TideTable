@@ -17,7 +17,7 @@ import os
 import socket
 import subprocess
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -969,6 +969,159 @@ def expire(path: str, task_id: str) -> None:
             if item["id"] == task_id:
                 item["lease_expires_at"] = "2020-01-01T00:00:00Z"
     Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+class GuardedTransitionTest(unittest.TestCase):
+    """look-defer, start and status take the checks their transitions need.
+
+    look-defer unblocks dependents like done, so it takes done's claim and prerequisite
+    checks; start only works on pending or in_progress tasks; status only retires.
+    Each used to skip them, so `look-defer` on a never-started task, or
+    `status <id> pending` on someone's live claim, went through.
+    """
+
+    def setUp(self):
+        self._env = mock.patch.dict(os.environ, {"TIDETABLE_OWNER": "agent-a"})
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
+    def status_of(self, path: str, idx: int = 0) -> str:
+        return reload(path)["phases"][0]["tasks"][idx]["status"]
+
+    def test_look_defer_refuses_someone_elses_live_claim(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            run("start", path, "1.0.1")
+            with ClaimTest.as_owner("agent-b"):
+                code, out = run("look-defer", path, "1.0.1")
+                self.assertEqual(code, 1)
+                self.assertIn("held by agent-a", out)
+                self.assertEqual(self.status_of(path), "in_progress")
+                self.assertEqual(run("look-defer", path, "1.0.1", "--force")[0], 0)
+            self.assertEqual(self.status_of(path), "needs_human_look")
+
+    def test_look_defer_by_the_claim_holder_still_works(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            run("start", path, "1.0.1")
+            self.assertEqual(run("look-defer", path, "1.0.1")[0], 0)
+            self.assertEqual(self.status_of(path), "needs_human_look")
+
+    def test_look_defer_refuses_unmet_prerequisites(self):
+        data = todo(phase("1.0", task("1.0.1"), task("1.0.2", prerequisites=["1.0.1"]),
+                          task("1.0.3", prerequisites=["1.0.2"])))
+        with TempTodo(data) as path:
+            code, out = run("look-defer", path, "1.0.2")
+            self.assertEqual(code, 1)
+            self.assertIn("unmet prerequisites", out)
+            self.assertEqual(self.status_of(path, 1), "pending")
+            ready = json.loads(run("ready", path, "--json")[1])["ready"]
+            self.assertEqual([t["id"] for t in ready], ["1.0.1"])
+            self.assertEqual(run("look-defer", path, "1.0.2", "--force")[0], 0)
+
+    def test_look_defer_refuses_a_retired_task(self):
+        for status in ("cancelled", "moved"):
+            with self.subTest(status=status):
+                with TempTodo(todo(phase("1.0", task("1.0.1", status, moved_to="1.0.2"),
+                                         task("1.0.2")))) as path:
+                    code, out = run("look-defer", path, "1.0.1", "--force")
+                    self.assertEqual(code, 1)
+                    self.assertIn("reset", out)
+                    self.assertEqual(self.status_of(path), status)
+
+    def test_start_refuses_look_queue_and_retired_tasks(self):
+        for status, hint in (("needs_human_look", "look-clear"), ("cancelled", "reset"),
+                             ("moved", "reset"), ("done", "reset")):
+            with self.subTest(status=status):
+                with TempTodo(todo(phase("1.0", task("1.0.1", status, moved_to="1.0.2"),
+                                         task("1.0.2")))) as path:
+                    code, out = run("start", path, "1.0.1", "--force")
+                    self.assertEqual(code, 1)
+                    self.assertIn(hint, out)
+                    self.assertEqual(self.status_of(path), status)
+
+    def test_status_only_retires(self):
+        for target in ("pending", "in_progress", "done", "needs_human_look"):
+            with self.subTest(target=target):
+                with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+                    with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                        run("status", path, "1.0.1", target)
+                    self.assertEqual(self.status_of(path), "pending")
+
+    def test_status_refuses_someone_elses_live_claim(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            run("start", path, "1.0.1")
+            with ClaimTest.as_owner("agent-b"):
+                code, out = run("status", path, "1.0.1", "cancelled")
+                self.assertEqual(code, 1)
+                self.assertIn("held by agent-a", out)
+                self.assertEqual(self.status_of(path), "in_progress")
+                self.assertEqual(run("status", path, "1.0.1", "cancelled", "--force")[0], 0)
+            self.assertEqual(self.status_of(path), "cancelled")
+
+    def test_status_on_an_expired_claim_needs_no_force(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            run("start", path, "1.0.1")
+            expire(path, "1.0.1")
+            with ClaimTest.as_owner("agent-b"):
+                self.assertEqual(run("status", path, "1.0.1", "cancelled")[0], 0)
+
+
+class GuardedTransitionHubTest(unittest.TestCase):
+    """The same checks through serve.handle_post, which shares cli's helpers."""
+
+    def post(self, tmp, data, route, body):
+        todo_path, registry, db = LookHubTest._setup(self, tmp, data)
+        status, payload = serve.handle_post(route, "demo", body, registry, db)
+        return status, payload, json.loads(Path(todo_path).read_text(encoding="utf-8"))
+
+    @staticmethod
+    def claimed(tid: str, owner: str = "agent-a") -> dict:
+        return task(tid, "in_progress", claimed_by=owner, claimed_at="2026-01-01T00:00:00Z",
+                    lease_expires_at="2999-01-01T00:00:00Z")
+
+    def test_look_defer_checks_claim_prereqs_and_retirement(self):
+        cases = [
+            (todo(phase("1.0", self.claimed("1.0.1"))), {"owner": "agent-b"}, 409),
+            (todo(phase("1.0", self.claimed("1.0.1"))), {"owner": "agent-b", "force": True}, 200),
+            (todo(phase("1.0", self.claimed("1.0.1"))), {"owner": "agent-a"}, 200),
+            (todo(phase("1.0", task("1.0.0"), task("1.0.1", prerequisites=["1.0.0"]))),
+             {"owner": "agent-a"}, 422),
+            (todo(phase("1.0", task("1.0.1", "cancelled"))), {"owner": "agent-a", "force": True}, 409),
+        ]
+        for data, extra, want in cases:
+            with self.subTest(extra=extra, want=want), TemporaryDirectory() as tmp:
+                status, payload, _ = self.post(tmp, data, "/api/{slug}/look-defer",
+                                               {"task": "1.0.1", **extra})
+                self.assertEqual(status, want, payload)
+
+    def test_start_refuses_look_queue_and_retired_tasks(self):
+        for state in ("needs_human_look", "cancelled", "moved"):
+            with self.subTest(state=state), TemporaryDirectory() as tmp:
+                data = todo(phase("1.0", task("1.0.1", state, moved_to="1.0.2"), task("1.0.2")))
+                status, payload, after = self.post(tmp, data, "/api/{slug}/start",
+                                                   {"task": "1.0.1", "owner": "a", "force": True})
+                self.assertEqual(status, 409, payload)
+                self.assertEqual(after["phases"][0]["tasks"][0]["status"], state)
+
+    def test_status_only_retires_and_respects_a_live_claim(self):
+        with TemporaryDirectory() as tmp:
+            status, payload, _ = self.post(tmp, todo(phase("1.0", self.claimed("1.0.1"))),
+                                           "/api/{slug}/status",
+                                           {"task": "1.0.1", "status": "pending", "owner": "agent-b"})
+            self.assertEqual(status, 400, payload)
+            self.assertIn("reset", payload["error"])
+        with TemporaryDirectory() as tmp:
+            status, payload, after = self.post(tmp, todo(phase("1.0", self.claimed("1.0.1"))),
+                                               "/api/{slug}/status",
+                                               {"task": "1.0.1", "status": "cancelled", "owner": "agent-b"})
+            self.assertEqual(status, 409, payload)
+            self.assertEqual(after["phases"][0]["tasks"][0]["status"], "in_progress")
+        with TemporaryDirectory() as tmp:
+            status, payload, after = self.post(tmp, todo(phase("1.0", self.claimed("1.0.1"))),
+                                               "/api/{slug}/status",
+                                               {"task": "1.0.1", "status": "cancelled",
+                                                "owner": "agent-b", "force": True})
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(after["phases"][0]["tasks"][0]["status"], "cancelled")
 
 
 # ---------------------------------------------------------------------------
@@ -2153,6 +2306,18 @@ class TestRemoteClient(unittest.TestCase):
         self.assertIn("held by a", err)
         code, out, _ = self.run_cli("reset", "demo", "1.0.1", "--owner", "a")
         self.assertEqual(code, 0, out)
+
+    def test_look_defer_and_status_force_reach_the_hub(self):
+        self.assertEqual(self.run_cli("start", "demo", "1.0.1", "--owner", "a")[0], 0)
+        for argv in (("look-defer", "demo", "1.0.1"), ("status", "demo", "1.0.1", "cancelled")):
+            with self.subTest(cmd=argv[0]):
+                code, _, err = self.run_cli(*argv, "--owner", "b")
+                self.assertEqual(code, 1)
+                self.assertIn("held by a", err)
+        code, out, _ = self.run_cli("look-defer", "demo", "1.0.1", "--owner", "b", "--force")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(reload(self.todo_path)["phases"][0]["tasks"][0]["status"],
+                         "needs_human_look")
 
     def test_401_on_a_write_is_an_error_not_a_fallback(self):
         before = Path(self.todo_path).read_text(encoding="utf-8")

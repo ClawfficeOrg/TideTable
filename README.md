@@ -46,10 +46,13 @@ and is never defaulted.
 | `validate <file>` | JSON Schema check **plus** semantic checks: duplicate IDs, dangling prerequisites, cycles, task/phase ID mismatches |
 | `ready <file>` | Every task that can start right now. `--disjoint` narrows it to a set whose owned paths do not collide — the list that is actually safe to fan out |
 | `next <file>` | The single task to pick up. Resumes an `in_progress` task the caller may claim, else the lowest-numbered ready task |
-| `start <file> <id>` | Claim a task (`pending` → `in_progress`) under an owner and a lease. Refuses if prerequisites are unmet, or if another agent holds a live claim |
+| `start <file> <id>` | Claim a task (`pending` → `in_progress`) under an owner and a lease. Refuses if prerequisites are unmet, if another agent holds a live claim, or if the task is `done`, waiting for a human look, `cancelled` or `moved` |
 | `done <file> <id>` | Finish a task, report what it unblocked, file its `--changelog` line under the phase release |
+| `look-defer <file> <id>` | Finished, but a person must check the running app: `in_progress` → `needs_human_look`. Unblocks dependents like `done`, so it takes `done`'s checks (no one else's live claim, no unmet prerequisites; `--force` overrides both) and refuses a `cancelled` or `moved` task. `--note` says what to check |
+| `look-queue <file>` | Tasks waiting for a human look, with their notes; `-v` lists each task's success criteria as a checklist |
+| `look-clear <file> <id>` | A person looked: `needs_human_look` → `done`, or back to `pending` with `--reject` |
 | `reset <file> <id>` | Return a task to `pending` — how you recover a task orphaned by a crashed session |
-| `status <file> <id> <status>` | Set any status, including `cancelled` and `moved --moved-to <id>` |
+| `status <file> <id> cancelled\|moved` | Retire a task: `cancelled`, or `moved --moved-to <id>`. Nothing else; every other transition has its own command. Refuses another agent's live claim unless `--force` |
 | `list <file>` | Status overview per phase, with a summary |
 | `parallel <file>` | Parallel groups, marking which members are runnable now |
 | `deps <file> <id>` | What a task waits on and what it unblocks |
@@ -255,10 +258,12 @@ Resolved values appear on every task in `--json` output:
 A task is runnable when **all** of these hold:
 
 1. its `status` is `pending`,
-2. every ID in its `prerequisites` belongs to a task with `status: "done"`, and
+2. every ID in its `prerequisites` belongs to a task that is `done` or `needs_human_look`, and
 3. every phase in its phase's `prerequisites` is complete.
 
-A phase is complete when none of its tasks will be worked on again — every task is `done`, `cancelled`, or `moved`. Only `done` satisfies a *task* prerequisite; `validate` warns when a prerequisite is `cancelled` or `moved`, because dependents would block forever.
+A phase is complete when none of its tasks will be worked on again — every task is `done`, `needs_human_look`, `cancelled`, or `moved`. Only `done` and `needs_human_look` satisfy a *task* prerequisite; `validate` warns when a prerequisite is `cancelled` or `moved`, because dependents would block forever.
+
+`needs_human_look` is `done` as far as the graph goes: the work is finished, and only a person looking at the running app is still owed. Dependents and later phases go ahead; the task waits in `look-queue` until `look-clear` makes it plain `done`, or `look-clear --reject` sends it back to `pending`.
 
 Nothing above involves `parallel_group`: it is a label for humans, not an input
 to scheduling. Ordering is `prerequisites`; fan-out safety is `touches`.

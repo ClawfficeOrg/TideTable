@@ -738,8 +738,9 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                     stale = _stale_base(todo_path, route, task_id, base, owner, data_in)
                     if stale:
                         return stale
-                if task.get("status") == "done":
-                    return 409, {"error": f"task {task_id} is already done. Use reset to reopen it."}
+                refusal = cli.start_refusal(task)
+                if refusal:
+                    return 409, {"error": refusal}
                 stolen_from = None
                 refreshed = False
                 if task.get("status") == "in_progress":
@@ -896,8 +897,11 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
             return 400, {"error": "missing task=<id>"}
         if not status:
             return 400, {"error": "missing status"}
-        if status not in cli.VALID_STATUSES:
-            return 400, {"error": f"invalid status: {status}"}
+        if status not in cli.RETIRE_STATUSES:
+            return 400, {"error": f"status only retires a task "
+                                  f"({' or '.join(cli.RETIRE_STATUSES)}), not {status!r}. "
+                                  "Use start, done, look-defer, look-clear or reset."}
+        force = _body_truthy(data_in.get("force"))
         if status == "moved" and not moved_to_text:
             return 400, {"error": "--moved-to is required when setting status to moved"}
         with _WRITE_LOCK:
@@ -912,12 +916,17 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                     stale = _stale_base(todo_path, route, task_id, base, owner, data_in)
                     if stale:
                         return stale
+                held = cli.live_claim_refusal(task, owner)
+                if held and not force:
+                    return 409, {"error": f"{held}; status refused."}
                 previous = task.get("status")
+                held_by = task.get("claimed_by")
                 cli.set_status(data, task_id, status, moved_to_text)
                 cli.save_todo(data, todo_path)
                 cli.record_event(todo_path, "status", task=task_id, owner=owner,
                                  **{"from": previous, "to": status},
-                                 moved_to=moved_to_text,
+                                 moved_to=moved_to_text, released_claim=held_by,
+                                 forced=True if held else None,
                                  **extras)
                 return 200, {
                     "task": task_id,
@@ -1050,10 +1059,11 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
         if not task_id:
             return 400, {"error": "missing task=<id>"}
         note = _text(data_in.get("note"))
+        force = _body_truthy(data_in.get("force"))
         with _WRITE_LOCK:
             with FileLock(todo_path):
                 data = cli.load_todo(todo_path)
-                _, task = cli.find_task(data, task_id)
+                phase, task = cli.find_task(data, task_id)
                 if task is None:
                     return 404, {"error": f"task {task_id} not found"}
                 previous = task.get("status")
@@ -1069,11 +1079,22 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                     stale = _stale_base(todo_path, route, task_id, base, owner, data_in)
                     if stale:
                         return stale
+                # The same checks as done: a deferred task unblocks dependents as done does.
+                if previous in cli.RETIRE_STATUSES:
+                    return 409, {"error": f"task {task_id} is {previous}. Use reset to reopen it first."}
+                held = cli.live_claim_refusal(task, owner)
+                if held and not force:
+                    return 409, {"error": f"{held}; pass force to defer someone else's claim."}
+                blocked = cli.unmet_prereqs(data, task, phase)
+                if blocked and not force:
+                    return 422, {"error": f"task {task_id} has unmet prerequisites: "
+                                          f"{', '.join(blocked)}"}
                 cli.set_status(data, task_id, cli.LOOK)
                 task["human_look"] = note or task.get("human_look", "")
                 cli.save_todo(data, todo_path)
                 cli.record_event(todo_path, "look_defer", task=task_id, owner=owner,
                                  **{"from": previous, "to": cli.LOOK}, note=note,
+                                 forced=True if (held or blocked) else None,
                                  **extras)
                 return 200, {
                     "task": task_id,

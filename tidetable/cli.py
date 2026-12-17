@@ -82,6 +82,11 @@ TERMINAL_STATUSES = frozenset({"done", LOOK, "cancelled", "moved"})
 #: Statuses the schema allows.
 VALID_STATUSES = ("pending", "in_progress", "done", LOOK, "cancelled", "moved")
 
+#: What `status` may set. Every other move has its own verb (start, done, look-defer,
+#: look-clear, reset) with the claim and prerequisite checks that verb needs; `status`
+#: setting them too let `status <id> pending` do what `reset` refuses.
+RETIRE_STATUSES = ("cancelled", "moved")
+
 STATUS_ICONS = {
     "done": "✓",
     "in_progress": "►",
@@ -222,6 +227,32 @@ def claimable_by(task: dict, owner: str) -> bool:
     """True when `owner` may take an in_progress task: it is theirs, or stale."""
     holder = task.get("claimed_by")
     return not holder or holder == owner or lease_expired(task)
+
+
+def live_claim_refusal(task: dict, owner: str) -> str | None:
+    """Why `owner` may not move this task out of in_progress, or None when it may."""
+    holder = task.get("claimed_by")
+    if task.get("status") == "in_progress" and holder and holder != owner and not lease_expired(task):
+        return f"task {task.get('id')} is held by {holder} until {task.get('lease_expires_at')}"
+    return None
+
+
+def start_refusal(task: dict) -> str | None:
+    """Why this task cannot be started, or None. Only pending and in_progress can be.
+
+    A look-queue task restarted with `start` left the human queue unseen, and a
+    cancelled or moved one came back from retirement without anyone deciding to.
+    """
+    status = task.get("status")
+    tid = task.get("id")
+    if status == "done":
+        return f"task {tid} is already done. Use reset to reopen it."
+    if status == LOOK:
+        return (f"task {tid} is waiting for a human look. "
+                f"Use look-clear, or look-clear --reject to reopen it.")
+    if status in RETIRE_STATUSES:
+        return f"task {tid} is {status}. Use reset to reopen it."
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1072,8 +1103,9 @@ def cmd_start(args) -> int:
         if task is None:
             print(f"Error: task {args.task_id} not found")
             return 1
-        if task.get("status") == "done":
-            print(f"Error: task {args.task_id} is already done. Use reset to reopen it.")
+        refusal = start_refusal(task)
+        if refusal:
+            print(f"Error: {refusal}")
             return 1
 
         if task.get("status") == "in_progress":
@@ -1205,12 +1237,17 @@ def look_queue(data: dict) -> list[dict]:
 
 
 def cmd_look_defer(args) -> int:
-    """Park a finished-but-unverified task in the human queue (counts as done for deps)."""
+    """Park a finished-but-unverified task in the human queue (counts as done for deps).
+
+    It unblocks dependents exactly as `done` does, so it takes the same checks: no
+    finishing someone else's live claim, no skipping unmet prerequisites (both unless
+    --force), and never a cancelled or moved task.
+    """
     lock = FileLock(args.todo_file)
     with lock:
         report_lock(lock)
         data = load_todo(args.todo_file)
-        _, task = find_task(data, args.task_id)
+        phase, task = find_task(data, args.task_id)
         if task is None:
             print(f"Error: task {args.task_id} not found")
             return 1
@@ -1218,12 +1255,26 @@ def cmd_look_defer(args) -> int:
         if previous == "done":
             print(f"Task {args.task_id} is already done.")
             return 0
+        if previous in RETIRE_STATUSES:
+            print(f"Error: task {args.task_id} is {previous}. Use reset to reopen it first.")
+            return 1
+        owner = args.owner or default_owner()
+        held = live_claim_refusal(task, owner)
+        if held and not args.force:
+            print(f"Error: {held}, not {owner}.")
+            print("Pass --force to defer someone else's claim.")
+            return 1
+        blocked = unmet_prereqs(data, task, phase)
+        if blocked and not args.force:
+            print(f"Error: task {args.task_id} has unmet prerequisites: {', '.join(blocked)}")
+            print("Pass --force to defer it anyway.")
+            return 1
         set_status(data, args.task_id, LOOK)
         task["human_look"] = args.note or task.get("human_look", "")
         save_todo(data, args.todo_file)
-        record_event(args.todo_file, "look_defer", task=args.task_id,
-                     owner=args.owner or default_owner(),
-                     **{"from": previous, "to": LOOK}, note=args.note)
+        record_event(args.todo_file, "look_defer", task=args.task_id, owner=owner,
+                     **{"from": previous, "to": LOOK}, note=args.note,
+                     forced=True if (held or blocked) else None)
     print(f"{STATUS_ICONS[LOOK]} Task {args.task_id} queued for a human look (was {previous}).")
     return 0
 
@@ -1302,6 +1353,11 @@ def cmd_reset(args) -> int:
 
 
 def cmd_status(args) -> int:
+    """Retire a task: cancelled, or moved to another ID. Nothing else (see RETIRE_STATUSES)."""
+    if args.status not in RETIRE_STATUSES:
+        print(f"Error: status only retires a task ({' or '.join(RETIRE_STATUSES)}). "
+              "Use start, done, look-defer, look-clear or reset.")
+        return 1
     if args.status == "moved" and not args.moved_to:
         print("Error: --moved-to is required when setting status to moved")
         return 1
@@ -1316,13 +1372,20 @@ def cmd_status(args) -> int:
         if args.moved_to and find_task(data, args.moved_to)[1] is None:
             print(f"Error: moved_to target {args.moved_to} does not exist")
             return 1
+        owner = args.owner or default_owner()
+        held = live_claim_refusal(task, owner)
+        if held and not args.force:
+            print(f"Error: {held}, not {owner}.")
+            print("Pass --force to retire someone else's claim.")
+            return 1
         previous = task.get("status")
+        held_by = task.get("claimed_by")
         set_status(data, args.task_id, args.status, args.moved_to)
         save_todo(data, args.todo_file)
-        record_event(args.todo_file, "status", task=args.task_id,
-                     owner=args.owner or default_owner(),
+        record_event(args.todo_file, "status", task=args.task_id, owner=owner,
                      **{"from": previous, "to": args.status},
-                     moved_to=args.moved_to)
+                     moved_to=args.moved_to, released_claim=held_by,
+                     forced=True if held else None)
     print(f"{STATUS_ICONS.get(args.status, '?')} Task {args.task_id}: {previous} → {args.status}")
     return 0
 
@@ -1922,6 +1985,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = add_base(add_owner(add_command("look-defer", "Queue a task for a human look (counts as done)",
                                        task_id=True)))
     p.add_argument("--note", help="What the human should check")
+    p.add_argument("--force", action="store_true",
+                   help="Defer despite unmet prerequisites or someone else's claim")
     p.set_defaults(func=cmd_look_defer)
 
     p = add_command("look-queue", "Tasks waiting for a human look", json_out=True)
@@ -1938,9 +2003,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="With --server: reset even while another owner's lease is live")
     p.set_defaults(func=cmd_reset)
 
-    p = add_base(add_owner(add_command("status", "Set an arbitrary status", task_id=True)))
-    p.add_argument("status", choices=VALID_STATUSES)
+    p = add_base(add_owner(add_command("status", "Retire a task: cancelled or moved",
+                                       task_id=True)))
+    p.add_argument("status", choices=RETIRE_STATUSES)
     p.add_argument("--moved-to", dest="moved_to", help="Target task ID (required for moved)")
+    p.add_argument("--force", action="store_true", help="Retire despite someone else's live claim")
     p.set_defaults(func=cmd_status)
 
     p = add_command("list", "Status overview", json_out=True)

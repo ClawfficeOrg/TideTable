@@ -81,11 +81,22 @@ from the Python within a single release, and disagreed about task ordering and
 prerequisite enforcement. Do not reintroduce one.
 
 **Scheduling semantics are the contract.** A task is runnable only when it is
-`pending`, every task in its `prerequisites` is `done`, and every phase in its
-phase's `prerequisites` is complete. A phase is complete when all its tasks are
-`done`, `cancelled`, or `moved`. Only `done` satisfies a task prerequisite.
-Changing any of this changes what every downstream agent does — update
+`pending`, every task in its `prerequisites` is `done` or `needs_human_look`, and
+every phase in its phase's `prerequisites` is complete. A phase is complete when
+all its tasks are `done`, `needs_human_look`, `cancelled`, or `moved`. Only `done`
+and `needs_human_look` satisfy a task prerequisite: the look status is done as far
+as the graph goes, with a person's check still owed. Changing any of this changes
+what every downstream agent does — update `done_task_ids`, `TERMINAL_STATUSES`,
 `ready_tasks`, `blockers_for`, the tests, and the README table together.
+
+**Every transition has one verb, and each verb carries its checks.** `start`
+(pending or in_progress only), `done` and `look-defer` (no one else's live claim,
+no unmet prerequisites, unless `--force`), `look-clear`, `reset`, and `status`,
+which only retires (`cancelled`/`moved`) and refuses a live claim. `look-defer`
+unblocks dependents like `done`, so it must keep `done`'s checks. Do not widen
+`status` back to every status: it let `status <id> pending` do what `reset`
+refuses. The checks live in `cli.py` (`start_refusal`, `live_claim_refusal`) and
+the hub calls the same helpers.
 
 **`parallel_group` schedules nothing.** It is a label, read only by `parallel`
 and `convert`. It used to be documented as making groups run sequentially, which

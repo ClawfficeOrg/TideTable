@@ -226,7 +226,8 @@ tidetable release docs/todo-v7.json 7.1 --tag  # create it
 - **Never resume an `in_progress` task whose lease is still live** — someone else is on it
 - **`status: "moved"` preserves history** — don't delete tasks, move them
 - **Phase prerequisites gate too** — a task with no prereqs of its own is still blocked if its phase requires an incomplete phase
-- **Only `done` satisfies a prerequisite** — a `cancelled` or `moved` prerequisite blocks its dependents forever; `validate` warns about it
+- **Only `done` and `needs_human_look` satisfy a prerequisite** — the look status is done for the graph, with a person's check still owed; a `cancelled` or `moved` prerequisite blocks its dependents forever, and `validate` warns about it
+- **`status` only retires** — `cancelled` or `moved`. Use `start`, `done`, `look-defer`, `look-clear` or `reset` for everything else; each one checks claims and prerequisites. `start` refuses a task waiting for a human look (use `look-clear`)
 - **Don't hand-edit while agents are running** — the CLI locks the file; a raw write loses updates
 
 ## CLI Usage

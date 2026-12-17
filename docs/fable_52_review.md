@@ -78,6 +78,8 @@ left unattended, which is what both are for.
 ### Medium — hub and core
 
 **M1. Docs say only `done` satisfies a prerequisite; the code also accepts `needs_human_look`.**
+*Fixed 2026-12-17: the code is the contract; AGENTS.md, README, SKILL.md and the
+integration guide now say so, and README documents the look commands.*
 `tidetable/cli.py:80`, `325-326`; AGENTS.md "Scheduling semantics"; `README.md:261`;
 `skills/tidetable/SKILL.md:229`
 
@@ -89,7 +91,9 @@ left unattended, which is what both are for.
 - AGENTS.md requires these to change together. Either the docs or the code is wrong; I read
   the code as intended.
 
-**M2. `look-defer` and `start` skip checks that `done` enforces.**
+**M2. `look-defer` and `start` skip checks that `done` enforces.** *Fixed 2026-12-17:
+`cli.start_refusal` / `live_claim_refusal`; `status` now only retires. Tests in
+`tests/test_cli.py::GuardedTransitionTest` and `GuardedTransitionHubTest`.*
 `tidetable/cli.py:1207-1228`, `1075`; `tidetable/serve.py:1013-1049`, `707`
 
 - `look-defer` has no claim check and no prerequisite check, from any status. Since the look
