@@ -51,6 +51,8 @@ left unattended, which is what both are for.
   `read` scope check. No test covers a scoped token on `/api/stream`.
 
 **H2. The command allow list passes compound commands without asking the decision model.**
+*Fixed 2026-12-17: `tkrun.command_allowed` / `command_denied`, test
+`test_compound_commands_do_not_ride_the_allow_list`.*
 `tidetable/tkrun.py:386-388`, `409-412`
 
 - `matches()` runs `fnmatch` on the whole command string. `*` matches `;`, `&&`, `|` and
