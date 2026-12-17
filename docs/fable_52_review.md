@@ -2,9 +2,10 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-17):** H1, H2, H3, M1, M2, M8, M9 and M11 are fixed, each marked
-below with its helper and test. The two AGENTS.md notes under Check results are
-fixed too. Next in the suggested order: M15 and M16.
+**Status (2026-12-17):** H1, H2, H3, M1, M2, M8, M9, M11, M15 and M16 are fixed, each
+marked below with its helper and test. The two AGENTS.md notes under Check results are
+fixed too. Every item in the suggested order is done; the remaining Medium and Low items
+are open.
 
 ## Scope and method
 
@@ -218,14 +219,19 @@ Tests `test_an_abort_after_the_claim_releases_it`, `test_a_failed_commit_never_l
   subprocesses with no timeout. A slow hub freezes input, including `q`, for up to ~50 s; a
   CLI stuck behind a file lock freezes it indefinitely.
 
-**M15. A malformed token is printed in the error text.** `tui/src/hub.rs:91`, `114-119`
+**M15. A malformed token is printed in the error text.** *Fixed 2026-12-17: `UreqHttp::new`
+refuses a token with any character outside visible ASCII, naming only its position; transport
+errors scrub the token too. Test `a_token_a_header_cannot_carry_is_refused_without_echoing_it`.*
+`tui/src/hub.rs:91`, `114-119`
 - ureq's bad-header error includes the full header line. A token with a BOM, a smart quote
   or an embedded newline produces `invalid header 'Authorization: Bearer <token>'` in the
   failure panel, the toast, or stderr.
 - The comment at `hub.rs:114` says transport errors never name headers; the existing test
   uses a well-formed token only.
 
-**M16. `--read-only` still writes the tick sidecar.** `tui/src/main.rs:234`; `app.rs:442-453`
+**M16. `--read-only` still writes the tick sidecar.** *Fixed 2026-12-17: `Ticks::open(base,
+read_only)` loads the saved ticks without a save path, so they show and toggle in memory only.
+Test `read_only_shows_saved_ticks_but_never_writes`.* `tui/src/main.rs:234`; `app.rs:442-453`
 - `main` always uses `Ticks::load`, and `toggle_tick` has no `read_only` guard, although
   `Ticks::memory()` is documented as the read-only path.
 

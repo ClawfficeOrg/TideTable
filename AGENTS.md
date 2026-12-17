@@ -208,7 +208,8 @@ in the same change.
 
 **The TUI never writes a todo file.** `tui/` reads through the `tidetable` CLI (local) or the
 hub (`--server`) and acts through the same two doors; the only file it writes is the
-review-tick sidecar. Every action has a hub route: start, done, look-defer, look-clear
+review-tick sidecar, and not under `--read-only`. A hub token is checked for header-safe
+characters before use, because ureq's header error quotes the header. Every action has a hub route: start, done, look-defer, look-clear
 (handled by `handle_post`, never by a second DAG implementation). Hub mode resolves the
 project slug from the argument, `$TIDETABLE_PROJECT`, `.tidetable/config.json`, then
 `GET /api/projects` (token-scoped); it never reads git remotes. 401/403 stop the refresh

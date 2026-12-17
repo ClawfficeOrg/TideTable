@@ -359,7 +359,7 @@ Review (needs-a-human-look items as a checklist; a count badge shows in every mo
 refresh, `q` quit. Actions (confirm dialog, `Enter` runs, `Esc` cancels; the CLI's own
 refusal text appears as a toast): on Upcoming `s` start; on Now `d` done (optional changelog) and `l` defer to a
 human look (with a note); on Review `c` clear and `x` reject. `--read-only` removes the
-action keys and their hints. The mouse selects rows and tabs and scrolls. Ticks are your
+action keys and their hints, and ticks last only for the session. The mouse selects rows and tabs and scrolls. Ticks are your
 notes only; `c` is what clears an item.
 
 **Hub.** `tidetable-tui --server URL SLUG` (or `$TIDETABLE_SERVER` and `$TIDETABLE_TOKEN`;

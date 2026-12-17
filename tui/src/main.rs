@@ -231,7 +231,7 @@ fn main() {
         }
     };
     let mut hub = server.is_some();
-    let mut app = App::new(theme, args.mode, Ticks::load(&cwd));
+    let mut app = App::new(theme, args.mode, Ticks::open(&cwd, args.read_only));
     app.read_only = args.read_only;
     app.motion = motion::enabled(|k| std::env::var(k).ok());
     if let Some(projects) = projects_picker.take() {

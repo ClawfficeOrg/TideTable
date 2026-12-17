@@ -18,9 +18,18 @@ pub struct Ticks {
 }
 
 impl Ticks {
-    /// In-memory only; tests and `--read-only` runs use this.
+    /// In-memory only, starting empty; tests use this.
     pub fn memory() -> Self {
         Self::default()
+    }
+
+    /// The sidecar for a run: `--read-only` shows the saved ticks but never writes the file.
+    pub fn open(base: &Path, read_only: bool) -> Self {
+        let mut t = Self::load(base);
+        if read_only {
+            t.path = None;
+        }
+        t
     }
 
     /// Load `<base>/.tidetable/review-ticks.json`; a missing or damaged file starts empty.
@@ -99,6 +108,26 @@ mod tests {
         assert!(dir.join(SIDECAR).is_file());
         t.toggle("p", "1.1", 0, 3);
         assert!(!Ticks::load(&dir).all("p", "1.1", 3));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn read_only_shows_saved_ticks_but_never_writes() {
+        let dir = std::env::temp_dir().join(format!("tt-ticks-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // No sidecar yet: ticking in a read-only run must not create one.
+        let mut t = Ticks::open(&dir, true);
+        t.toggle("p", "1.1", 0, 2);
+        assert!(t.get("p", "1.1", 0));
+        assert!(!dir.join(SIDECAR).exists());
+        // An existing sidecar is shown, and left byte-for-byte as it was.
+        Ticks::open(&dir, false).toggle("p", "1.1", 1, 2);
+        let before = std::fs::read(dir.join(SIDECAR)).unwrap();
+        let mut t = Ticks::open(&dir, true);
+        assert!(t.get("p", "1.1", 1));
+        t.toggle("p", "1.1", 0, 2);
+        t.toggle("p", "1.1", 1, 2);
+        assert_eq!(std::fs::read(dir.join(SIDECAR)).unwrap(), before);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -71,15 +71,29 @@ impl UreqHttp {
                 redact_url(&base)
             ));
         }
+        let token = token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        // ureq's bad-header error quotes the whole header line, token included; a token with a
+        // BOM, a smart quote or a newline would land in the failure panel. Refuse it here, by
+        // position only, before it can reach a header.
+        if let Some(t) = &token {
+            if let Some((i, c)) = t.char_indices().find(|&(_, c)| !c.is_ascii_graphic()) {
+                return Err(format!(
+                    "token has a character a header cannot carry ({} at byte {i}); re-copy it",
+                    if c.is_ascii() {
+                        "control or space"
+                    } else {
+                        "non-ASCII"
+                    }
+                ));
+            }
+        }
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(5))
             .timeout(Duration::from_secs(10))
             .build();
-        Ok(Self {
-            agent,
-            base,
-            token: token.filter(|t| !t.trim().is_empty()),
-        })
+        Ok(Self { agent, base, token })
     }
 
     fn req(&self, method: &str, path: &str) -> ureq::Request {
@@ -88,7 +102,7 @@ impl UreqHttp {
             .request(method, &format!("{}{}", self.base, path))
             .set("Accept", "application/json");
         match &self.token {
-            Some(t) => r.set("Authorization", &format!("Bearer {}", t.trim())),
+            Some(t) => r.set("Authorization", &format!("Bearer {t}")),
             None => r,
         }
     }
@@ -111,12 +125,16 @@ impl UreqHttp {
                     (c, None) => format!("hub answered HTTP {c}"),
                 }
             }
-            // ureq's transport errors name the URL, never the headers; redact URL credentials anyway.
-            ureq::Error::Transport(t) => format!(
-                "cannot reach {}: {}",
-                redact_url(&self.base),
-                redact_url(&t.to_string())
-            ),
+            // `new` keeps header-breaking tokens out, so a transport error should not quote the
+            // header; scrub the token anyway in case a ureq version starts to, and redact URL
+            // credentials.
+            ureq::Error::Transport(t) => {
+                let mut msg = redact_url(&t.to_string());
+                if let Some(tok) = &self.token {
+                    msg = msg.replace(tok.as_str(), "<redacted>");
+                }
+                format!("cannot reach {}: {msg}", redact_url(&self.base))
+            }
         }
     }
 
@@ -129,7 +147,7 @@ impl UreqHttp {
         let url = format!("{}/api/stream?slugs={}", self.base, pct(slug));
         let mut r = agent.get(&url).set("Accept", "text/event-stream");
         if let Some(t) = &self.token {
-            r = r.set("Authorization", &format!("Bearer {}", t.trim()));
+            r = r.set("Authorization", &format!("Bearer {t}"));
         }
         let resp = r.call().map_err(|e| self.fail(e))?;
         if !resp.content_type().contains("event-stream") {
@@ -453,6 +471,23 @@ mod tests {
         assert!(UreqHttp::new("ftp://x", Some("sekret-token".into()))
             .unwrap_err()
             .contains("http(s)"));
+    }
+
+    #[test]
+    fn a_token_a_header_cannot_carry_is_refused_without_echoing_it() {
+        for bad in [
+            "\u{feff}sekret-token",
+            "sekret\u{201c}token",
+            "sekret\ntoken",
+            "sekret token",
+            "sekret\ttoken",
+        ] {
+            let err = UreqHttp::new("http://127.0.0.1:1", Some(bad.into())).unwrap_err();
+            assert!(err.contains("header cannot carry"), "{err}");
+            assert!(!err.contains("sekret"), "{err}");
+        }
+        // Surrounding whitespace is trimmed, as before, and is not an error.
+        assert!(UreqHttp::new("http://127.0.0.1:1", Some("  sekret-token\n".into())).is_ok());
     }
 
     #[test]

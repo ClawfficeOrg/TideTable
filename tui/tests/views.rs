@@ -793,7 +793,11 @@ fn a_dialog_swallows_clicks_and_wheel_instead_of_passing_them_through() {
     a.on_mouse(click(row.x + 2, row.y));
     a.on_mouse(mouse(MouseEventKind::ScrollDown, 5, 5));
     assert_eq!(a.tab, Tab::Now, "click on a tab behind the box");
-    assert_eq!(a.selected_index(Tab::Now), 0, "click on a row behind the box");
+    assert_eq!(
+        a.selected_index(Tab::Now),
+        0,
+        "click on a row behind the box"
+    );
     assert!(!a.dragging, "click near the divider must not start a drag");
     assert!(a.dialog.is_some());
 }

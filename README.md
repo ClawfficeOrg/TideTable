@@ -292,7 +292,7 @@ In hub mode the project slug comes from the positional argument, `$TIDETABLE_PRO
 The picker and the project list are scoped to the token.
 
 Keys: `j`/`k` move, `Tab`/`1`-`4` views, `Space` tick a review criterion, `s` start (Upcoming), `d` done, `l` defer,
-`c` clear, `x` reject, `r` refresh, `q` quit. `--read-only` removes the action keys.
+`c` clear, `x` reject, `r` refresh, `q` quit. `--read-only` removes the action keys and saves no ticks.
 Palettes: `--palette biolume|deep-tide|sea-glass|phosphor|boiled`. In tmux,
 `--tmux --mode side` splits a 40-column pane (`bottom` a 10-row one). Full reference in
 [docs/integration-guide.md](docs/integration-guide.md#terminal-ui-tidetable-tui).
