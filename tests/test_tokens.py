@@ -10,8 +10,11 @@ try:  # before anything reads the environment; see tests/hermetic.py
 except ImportError:
     import hermetic  # python -m unittest discover -s tests
 
+import http.client
+import json
 import os
 import sqlite3
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -197,6 +200,110 @@ class ServeWiringTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TK_TOKENS_DB": "/srv/t.db"}):
             self.assertEqual(serve.tokens_db_for_registry("deploy/registry.json"),
                              "/srv/t.db")
+
+
+class StreamScopeTest(unittest.TestCase):
+    """GET /api/stream has no slug in its path, so it needs its own project gate."""
+
+    def _token(self, tmp, slugs, scopes):
+        db = str(Path(tmp) / "tokens.db")
+        registry = str(Path(tmp) / "registry.json")
+        if not Path(registry).exists():
+            Path(registry).write_text('{"projects": []}', encoding="utf-8")
+        _, presented, _ = tokens.mint_token(db, slugs, scopes)
+        return {"Authorization": f"Bearer {presented}"}, registry, db
+
+    def test_machine_token_without_slugs_gets_only_its_own(self):
+        with TemporaryDirectory() as tmp:
+            headers, registry, db = self._token(tmp, ["a"], ["read"])
+            self.assertEqual(serve.stream_scope(headers, None, registry, db),
+                             (["a"], False))
+
+    def test_machine_token_naming_a_foreign_slug_is_forbidden(self):
+        with TemporaryDirectory() as tmp:
+            headers, registry, db = self._token(tmp, ["a"], ["read"])
+            self.assertEqual(serve.stream_scope(headers, ["b"], registry, db),
+                             (None, True))
+            self.assertEqual(serve.stream_scope(headers, ["a", "b"], registry, db),
+                             (None, True))
+            self.assertEqual(serve.stream_scope(headers, ["a"], registry, db),
+                             (["a"], False))
+
+    def test_write_only_machine_token_cannot_stream(self):
+        with TemporaryDirectory() as tmp:
+            headers, registry, db = self._token(tmp, ["a"], ["write"])
+            self.assertEqual(serve.stream_scope(headers, ["a"], registry, db),
+                             (None, True))
+            self.assertEqual(serve.stream_scope(headers, None, registry, db),
+                             (None, True))
+
+    def test_star_scope_may_stream(self):
+        with TemporaryDirectory() as tmp:
+            headers, registry, db = self._token(tmp, ["a"], ["*"])
+            self.assertEqual(serve.stream_scope(headers, None, registry, db),
+                             (["a"], False))
+
+    def test_shared_token_keeps_what_it_asked_for(self):
+        with TemporaryDirectory() as tmp:
+            _, registry, db = self._token(tmp, ["a"], ["read"])
+            headers = {"Authorization": "Bearer shared-secret"}
+            self.assertEqual(serve.stream_scope(headers, None, registry, db),
+                             (None, False))
+            self.assertEqual(serve.stream_scope(headers, ["b"], registry, db),
+                             (["b"], False))
+
+    def test_stream_over_http_is_bound_to_the_token_project(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            projects = []
+            # b's event is the older one, so an unscoped stream would send it first.
+            for slug, at in (("a", "2026-01-02T00:00:00Z"), ("b", "2026-01-01T00:00:00Z")):
+                todo = root / f"{slug}.json"
+                todo.write_text('{"phases": []}', encoding="utf-8")
+                Path(str(todo) + ".events.jsonl").write_text(
+                    json.dumps({"at": at, "event": "start", "task": "1.0.1"}) + "\n",
+                    encoding="utf-8")
+                projects.append({"slug": slug, "todo_path": str(todo)})
+            registry = str(root / "registry.json")
+            Path(registry).write_text(json.dumps({"projects": projects}), encoding="utf-8")
+            db = str(root / "tokens.db")
+            _, presented, _ = tokens.mint_token(db, ["a"], ["read"])
+            auth = {"Authorization": f"Bearer {presented}"}
+
+            server = serve.ThreadingHTTPServer(("127.0.0.1", 0), serve._Handler)
+            server.daemon_threads = True
+            server.registry = registry
+            server.sessions_db = str(root / "sessions.db")
+            server.tokens_db = db
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                port = server.server_address[1]
+
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                conn.request("GET", "/api/stream?slugs=b", headers=auth)
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 403)
+                resp.read()
+                conn.close()
+
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                conn.request("GET", "/api/stream", headers=auth)
+                resp = conn.getresponse()
+                self.assertEqual(resp.status, 200)
+                frame = []
+                while True:
+                    line = resp.fp.readline().decode("utf-8")
+                    if line in ("\n", ""):
+                        break
+                    frame.append(line)
+                conn.close()
+                data = next(l for l in frame if l.startswith("data: "))
+                self.assertEqual(json.loads(data[len("data: "):])["slug"], "a")
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`GET /api/stream` is token-scoped.** A machine token minted for one project could read every project's events, because the stream route has no slug for the auth gate to check. It now needs the `read` scope, gets only its own projects when it names none, and is refused with a 403 when `?slugs=` names one it does not hold. The shared `TK_API_TOKEN` still sees all.
 - The TUI stops retrying on a hub 401 or 403 and says what to change (`token rejected · set $TIDETABLE_TOKEN`, `no access to this project`) instead of backing off forever.
 - **Hub writes carry a base and a stale one is refused.** `POST /api/<slug>/start`, `/done`, `/reset` and `/status` took a `base` (the hub's event count when the caller decided) and answered `409 {"conflict": true, "task", "base", "current"}` when that task changed after it, without applying the write. A duplicate `done` still returned `already_done`.
 - **`POST /api/<slug>/edit`, `/look-defer` and `/look-clear` refused a stale base too.** They answered the same `409` conflict, left the task unchanged and appended the refusal to `<todo>.conflicts.jsonl`; a request without a base was still applied, as for start, done and status. `tidetable --server edit`, `look-defer` and `look-clear` took `--base N` and otherwise fetched the base just before the write. A duplicate `look-clear` kept its plain not-in-queue 409.

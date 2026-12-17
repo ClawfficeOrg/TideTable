@@ -292,7 +292,9 @@ CLI functions and return the `--json` shapes; POST routes (`start`, `done`,
 `reject` body flag (`tidetable look-clear SLUG ID --reject` over `--server`) to send the
 task back to `pending` instead of `done`. `POST /api/<slug>/heartbeat` records agent
 presence (repo, branch, task) with a 180s staleness horizon, and
-`GET /api/stream` replays the event log as SSE. `GET /api/projects` lists the
+`GET /api/stream` replays the event log as SSE; a machine token needs the `read`
+scope and sees only its own projects (403 when `?slugs=` names another).
+`GET /api/projects` lists the
 registry's slugs and names, filtered to the projects the presented machine
 token may open (the shared `TK_API_TOKEN` sees all). Auth is a shared
 `TK_API_TOKEN` bearer today, per-project machine tokens
