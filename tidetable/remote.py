@@ -133,6 +133,8 @@ def build_request(args) -> tuple[str, str, dict]:
         body = {"task": args.task_id, "status": args.status, "owner": _owner(args), **extras}
         if args.moved_to:
             body["moved_to"] = args.moved_to
+        if getattr(args, "force", False):
+            body["force"] = True
     elif cmd == "add":
         body = {"phase": args.phase, "title": args.title, "owner": _owner(args)}
         for key, value in (("goal", args.goal), ("complexity", args.complexity),
@@ -168,6 +170,8 @@ def build_request(args) -> tuple[str, str, dict]:
         body = {"task": args.task_id, "owner": _owner(args), **extras}
         if args.note is not None:
             body["note"] = args.note
+        if getattr(args, "force", False):
+            body["force"] = True
     elif cmd == "look-clear":
         body = {"task": args.task_id, "owner": _owner(args),
                 "reject": bool(args.reject), **extras}

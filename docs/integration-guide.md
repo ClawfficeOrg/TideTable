@@ -288,7 +288,11 @@ and the read-only dashboard. It is the single writer: GET routes
 (`ready`, `next`, `list`, `deps`, `history`, `look-queue`, `validate`, `parallel`) call the
 CLI functions and return the `--json` shapes; POST routes (`start`, `done`,
 `reset`, `status`, `add`, `add-phase`, `edit`, `look-defer`, `look-clear`) hold a server lock plus
-`FileLock`, reload inside the lock, and enforce claim leases. `look-clear` takes a
+`FileLock`, reload inside the lock, and enforce claim leases. `status` only retires a
+task (`cancelled`/`moved`; 400 otherwise) and, like `look-defer` and `done`, answers 409
+for another owner's live claim unless the body sets `force`; `look-defer` also answers
+422 for unmet prerequisites. `start` answers 409 for a task that is `done`,
+`needs_human_look`, `cancelled` or `moved`. `look-clear` takes a
 `reject` body flag (`tidetable look-clear SLUG ID --reject` over `--server`) to send the
 task back to `pending` instead of `done`. `POST /api/<slug>/heartbeat` records agent
 presence (repo, branch, task) with a 180s staleness horizon, and
