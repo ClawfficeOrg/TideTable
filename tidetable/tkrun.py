@@ -259,6 +259,12 @@ class Proc:
     timed_out: bool = False
 
 
+# After a timeout kill: how long the killed process may take to exit, and how long the pipe
+# readers get to finish once it has. Neither waits on whatever else holds the pipe.
+KILL_WAIT_SEC = 10
+PIPE_DRAIN_SEC = 5
+
+
 def _kill_tree(p: subprocess.Popen) -> None:
     try:
         if os.name == "nt":
@@ -293,53 +299,64 @@ def run_proc(argv: list[str], cwd: str | Path, stdin: str | None = None,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          encoding="utf-8", errors="replace",
                          start_new_session=(os.name != "nt"))
+    # Wait on the process, never on pipe EOF. A descendant outside the killed tree (a build
+    # daemon, a detached MCP server) can inherit stdout and hold the pipe open for hours;
+    # `communicate()` after the kill then waited with no timeout, past the task limit and the
+    # deadline, with the claim held. Readers drain the pipes; once the process is gone they
+    # get PIPE_DRAIN_SEC to finish, then whatever they have is the output.
     timed_out = False
-    if follow:
-        import threading
-        bufs: dict[str, list[str]] = {"out": [], "err": []}
+    bufs: dict[str, list[str]] = {"out": [], "err": []}
 
-        def pump(stream, key):
+    def pump(stream, key):
+        try:
             for line in stream:
                 bufs[key].append(line)
-                try:
-                    sys.stdout.write(prefix + line)
-                    sys.stdout.flush()
-                except (OSError, ValueError):
-                    pass
-        threads = [threading.Thread(target=pump, args=(p.stdout, "out"), daemon=True),
-                   threading.Thread(target=pump, args=(p.stderr, "err"), daemon=True)]
-        for t in threads:
-            t.start()
-        if stdin is not None:
-            def feed():
-                try:
-                    p.stdin.write(stdin)
-                    p.stdin.close()
-                except (OSError, ValueError):
-                    pass
-            # a thread, so a child that never reads stdin cannot block the timeout below
-            threading.Thread(target=feed, daemon=True).start()
+                if follow:
+                    try:
+                        sys.stdout.write(prefix + line)
+                        sys.stdout.flush()
+                    except (OSError, ValueError):
+                        pass
+        except (OSError, ValueError):
+            pass
+    threads = [threading.Thread(target=pump, args=(p.stdout, "out"), daemon=True),
+               threading.Thread(target=pump, args=(p.stderr, "err"), daemon=True)]
+    for t in threads:
+        t.start()
+    if stdin is not None:
+        def feed():
+            try:
+                p.stdin.write(stdin)
+                p.stdin.close()
+            except (OSError, ValueError):
+                pass
+        # a thread, so a child that never reads stdin cannot block the timeout below
+        threading.Thread(target=feed, daemon=True).start()
+    try:
+        p.wait(timeout=timeout or None)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_tree(p)
         try:
-            p.wait(timeout=timeout or None)
+            p.wait(timeout=KILL_WAIT_SEC)
         except subprocess.TimeoutExpired:
-            timed_out = True
-            _kill_tree(p)
-            p.wait()
-        for t in threads:
-            t.join(timeout=5)
+            pass   # the kill did not take; stop waiting rather than hang the run
+    drain_until = time.monotonic() + PIPE_DRAIN_SEC
+    for t in threads:
+        t.join(timeout=max(0.0, drain_until - time.monotonic()))
+    held = any(t.is_alive() for t in threads)
+    if not held:
         for stream in (p.stdout, p.stderr):
             try:
                 stream.close()
             except OSError:
                 pass
-        return Proc(p.returncode, "".join(bufs["out"]), "".join(bufs["err"]), timed_out)
-    try:
-        out, err = p.communicate(stdin, timeout=timeout or None)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_tree(p)
-        out, err = p.communicate()
-    return Proc(p.returncode, out or "", err or "", timed_out)
+    out, err = "".join(bufs["out"]), "".join(bufs["err"])
+    if held:
+        err += ("\n[tkrun] output pipe still held open by a process outside the killed tree; "
+                "stopped waiting for it\n")
+    code = p.returncode if p.returncode is not None else -9
+    return Proc(code, out, err, timed_out)
 
 
 def touches_overlap(a: list[str], b: list[str]) -> bool:
@@ -528,16 +545,24 @@ def decide_command(command: str, adj: dict, home: str = "", allow: list[str] | N
     if ans is None:
         return closed(f"adjudicator error: {last_err}")
 
+    # A verdict of the wrong shape (not an object, a non-numeric confidence) is a deny. It used
+    # to raise out of here and end the service thread, after which every hook failed closed.
+    if not isinstance(ans, dict):
+        return closed("unparseable verdict")
     choice = str(ans.get("choice", "")).lower()
-    conf = float(ans.get("confidence", 0.0) or 0.0)
-    probs = ans.get("probabilities") or {}
+    try:
+        conf = float(ans.get("confidence", 0.0) or 0.0)
+        probs = ans.get("probabilities") or {}
+        p_deny = float(probs.get("deny", 0.0) or 0.0) if isinstance(probs, dict) else 1.0
+    except (TypeError, ValueError):
+        return closed("unparseable verdict")
     if choice not in ("allow", "deny"):
         return closed(f"unexpected verdict {choice!r}")
     if conf < float(adj["min_confidence"]):
         return closed(f"low confidence {conf:.2f} < {adj['min_confidence']}")
     # An allow with any probability mass on deny is a coin-flip; only a clean allow counts.
-    if choice == "allow" and float(probs.get("deny", 0.0) or 0.0) > (1.0 - conf) + 1e-9:
-        return closed(f"ambiguous allow (deny p={probs.get('deny')})")
+    if choice == "allow" and p_deny > (1.0 - conf) + 1e-9:
+        return closed(f"ambiguous allow (deny p={p_deny})")
     return {"decision": choice, "confidence": conf, "reason": ""}
 
 
@@ -557,31 +582,59 @@ def _adj_serve(server: dict, adj: dict, home: str) -> None:
         except socket.timeout:
             continue
         except OSError:
-            break
+            # A closed listening socket ends the service; anything else (a reset during the
+            # handshake) is one bad connection, not a reason to stop judging commands.
+            if server["stop"].is_set() or srv.fileno() < 0:
+                break
+            time.sleep(0.05)
+            continue
         with conn:
-            data = b""
-            while not data.endswith(b"\n"):
-                chunk = conn.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
+            # Nothing a client sends may end this thread: once it is gone every later hook
+            # fails closed and every unlisted command is denied for the rest of the run.
             try:
-                req = json.loads(data.decode("utf-8") or "{}")
-            except ValueError:
-                conn.sendall(b'{"decision":"deny","reason":"bad request"}\n')
-                continue
-            # claude's own deny list is stricter than opencode's (it also bars local git
-            # history edits), so a claude hook is judged against that one.
-            deny = server.get("deny")
-            if req.get("agent") == "claude" and server.get("deny_claude") is not None:
-                deny = server["deny_claude"]
-            verdict = decide_command(str(req.get("command", "")),
-                                     req.get("adjudicator") or adj, home=home,
-                                     allow=server.get("allow"), deny=deny)
-            record = server.get("record")
-            if record:
-                record(str(req.get("command", "")), verdict)
-            conn.sendall((json.dumps(verdict) + "\n").encode("utf-8"))
+                _adj_answer(conn, server, adj, home)
+            except Exception as e:  # noqa: BLE001
+                try:
+                    conn.sendall((json.dumps({"decision": "deny", "confidence": 0.0,
+                                              "reason": f"adjudicator error: {e}"}) + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+
+
+ADJ_REQUEST_MAX = 1 << 20      # bytes; a hook sends one short JSON line
+ADJ_CONN_TIMEOUT = 30          # seconds a client may take to send its line
+
+
+def _adj_answer(conn: socket.socket, server: dict, adj: dict, home: str) -> None:
+    """Read one request line from `conn` and send one verdict line back."""
+    conn.settimeout(ADJ_CONN_TIMEOUT)
+    data = b""
+    while not data.endswith(b"\n") and len(data) < ADJ_REQUEST_MAX:
+        chunk = conn.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    try:
+        req = json.loads(data.decode("utf-8") or "{}")
+    except ValueError:
+        req = None
+    if not isinstance(req, dict):
+        conn.sendall(b'{"decision":"deny","confidence":0.0,"reason":"bad request"}\n')
+        return
+    command = str(req.get("command", ""))
+    # claude's own deny list is stricter than opencode's (it also bars local git
+    # history edits), so a claude hook is judged against that one.
+    deny = server.get("deny")
+    if req.get("agent") == "claude" and server.get("deny_claude") is not None:
+        deny = server["deny_claude"]
+    # The runner's own adjudicator settings only. A request used to be able to send its
+    # own (`min_confidence`, which env vars name the endpoint and key), so any loopback
+    # client could lower the bar or point the decision at another server.
+    verdict = decide_command(command, adj, home=home, allow=server.get("allow"), deny=deny)
+    record = server.get("record")
+    if record:
+        record(command, verdict)
+    conn.sendall((json.dumps(verdict) + "\n").encode("utf-8"))
 
 
 # ── config ───────────────────────────────────────────────────────────────────
@@ -1660,6 +1713,32 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
             self.log(f"SKIP {tid} - claim failed: {r.out}{r.err}")
             return "skipped"
         self.log(f"START {tid} '{task.get('title', '')}' agent={spec}")
+        try:
+            return self._run_claimed(task, spec, provider, model)
+        except Exception as e:
+            # Anything that ends the task after the claim (a repo that tracks its own
+            # opencode.json, an unwritable --events path, a failed stash or commit) used to
+            # leave it in_progress for the whole lease, blocking every run until it lapsed.
+            # Ctrl-C is not an Exception: an interrupted task keeps its claim on purpose.
+            self.release_after_abort(tid, e)
+            raise
+
+    def release_after_abort(self, tid: str, error: BaseException) -> None:
+        """Put a task that aborted after its claim back to pending; its work stays where it is."""
+        try:
+            r = self.tk("reset", self.todo_arg, tid, "--owner", self.owner)
+            if r.code:
+                self.log(f"WARN {tid} aborted ({error}) and its claim could not be released: "
+                         f"{(r.out + r.err).strip()[-200:]}")
+            else:
+                self.log(f"RELEASED {tid} - aborted ({error}); back to pending, uncommitted work "
+                         f"left in {self.root}")
+        except Exception as e:  # noqa: BLE001 - the original error is the one to report
+            self.log(f"WARN {tid} aborted ({error}) and releasing its claim failed too: {e}")
+
+    def _run_claimed(self, task: dict, spec: str, provider: str, model: str) -> str:
+        """Everything in `run_task` after the claim; any exception releases the claim."""
+        tid = task["id"]
         self.emit("claim", tid, agent=spec)
 
         head0 = git(self.root, "rev-parse", "HEAD").out.strip()
@@ -1742,22 +1821,36 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
                 else:
                     self.log(f"REVIEW PASS {tid}")
 
+        # Locally the todo file is on the branch, so `done` must run first for its change to
+        # land in the task's commit. On a hub the todo is not in the commit, and `done` there
+        # is visible to everyone at once: commit first, so a failed commit can never leave
+        # the hub saying done (and unblocking dependents) with nothing committed.
+        committed = False
         if parsed["status"] == "DONE":
+            if self.hub:
+                self.commit_task(task, spec, parsed, "done", sib_changed)
+                committed = True
             cl = task.get("changelog") or task.get("title", tid)
             r = self.tk("done", self.todo_arg, tid, "--owner", self.owner, "--changelog", cl)
             if r.code:
                 parsed.update(status="PARTIAL", detail=f"tidetable done refused: {r.out}{r.err}")
         if parsed["status"] == "DONE":
-            self.commit_task(task, spec, parsed, "done", sib_changed)
+            if not committed:
+                self.commit_task(task, spec, parsed, "done", sib_changed)
             self.log(f"DONE {tid} - {parsed['summary']}")
             return "done"
         if agent_partial and parsed["status"] == "PARTIAL" and parsed.get("detail"):
             # Gate passed; only a human check is outstanding. Count it done for the graph
-            # (dependents unblock) and queue the check instead of stalling the run.
+            # (dependents unblock) and queue the check instead of stalling the run. The same
+            # order as done: on a hub, commit before the look status unblocks anything.
+            if self.hub and not committed:
+                self.commit_task(task, spec, parsed, "partial", sib_changed)
+                committed = True
             r = self.tk("look-defer", self.todo_arg, tid, "--owner", self.owner,
                         "--note", parsed["detail"])
             if not r.code:
-                self.commit_task(task, spec, parsed, "partial", sib_changed)
+                if not committed:
+                    self.commit_task(task, spec, parsed, "partial", sib_changed)
                 self.log(f"LOOK {tid} - committed, queued for a human look: {parsed['detail']}")
                 return "partial"
         self.commit_task(task, spec, parsed, "partial", sib_changed)

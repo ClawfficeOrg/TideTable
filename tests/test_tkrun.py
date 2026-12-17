@@ -737,6 +737,19 @@ class TKRunRunTests(unittest.TestCase):
                 self.assertEqual(s.status("1.1"), "pending")
                 self.assertEqual(s.status("1.2"), "pending")
 
+    def test_an_abort_after_the_claim_releases_it(self):
+        # An unwritable --events path (here a directory) fails on the first emit, right after
+        # the claim. The run still aborts, but the task no longer sits in_progress for the
+        # whole lease, blocking every run until it lapses.
+        s = self.scratch()
+        events_dir = s.root.parent / "events-is-a-dir"
+        events_dir.mkdir()
+        code, out = s.run("done", "--hours", "1", "--events", str(events_dir))
+        self.assertEqual(code, 1, out)
+        self.assertIn("ABORT", out)
+        self.assertIn("RELEASED 1.1", out)
+        self.assertEqual(s.status("1.1"), "pending")
+
     def test_kill_file_written_during_a_task_ends_the_run_after_it(self):
         s = self.scratch(tasks=2)
         kill = s.root / ".tkrun" / "KILL"
@@ -1101,6 +1114,99 @@ class TKRunUnitTests(unittest.TestCase):
             srv.close()
         return "127.0.0.1", srv.getsockname()[1], shut
 
+    @staticmethod
+    def _ask(host: str, port: int, payload: bytes) -> dict:
+        """One raw request to the service; returns its verdict line."""
+        with socket.create_connection((host, port), timeout=10) as c:
+            c.sendall(payload)
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = c.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        return json.loads(data.decode("utf-8"))
+
+    def test_adjudicator_service_survives_bad_requests(self):
+        # One malformed request used to raise out of the loop and end the thread; every later
+        # hook then failed closed and every unlisted command was denied for the whole run.
+        host, port, shut = self._serve_adjudicator(allow=["git status*"], deny=["git push*"])
+        try:
+            for bad in (b"not json\n", b"[1, 2]\n", b'"text"\n', b"\n", b'{"command": 5}\n'):
+                with self.subTest(bad=bad):
+                    self.assertEqual(self._ask(host, port, bad)["decision"], "deny")
+            # A request that never ends its line is answered once the client gives up.
+            with socket.create_connection((host, port), timeout=10) as c:
+                c.sendall(b'{"command": "git st')
+                c.shutdown(socket.SHUT_WR)
+                c.recv(1024)
+            ok = self._ask(host, port, b'{"command": "git status"}\n')
+        finally:
+            shut()
+        self.assertEqual(ok["decision"], "allow")
+
+    def test_adjudicator_service_ignores_a_client_supplied_adjudicator(self):
+        # A loopback client could send its own settings (min_confidence 0, its own env var
+        # names for the endpoint and key). Only the runner's settings may decide.
+        host, port, shut = self._serve_adjudicator()
+        try:
+            v = self._ask(host, port, json.dumps({"command": "frobnicate", "adjudicator": {
+                **tkrun.ADJUDICATOR_DEFAULTS, "enabled": True, "min_confidence": 0.0,
+                "endpoint_env": "PATH", "key_env": "PATH", "model_env": "PATH"}}).encode() + b"\n")
+        finally:
+            shut()
+        self.assertEqual(v["decision"], "deny")
+        self.assertEqual(v["reason"], "adjudicator disabled")
+
+    def test_a_malformed_verdict_is_a_deny_not_an_exception(self):
+        adj = {**tkrun.ADJUDICATOR_DEFAULTS, "enabled": True}
+        env = {"TIDETABLE_DECISION_ENDPOINT": "http://127.0.0.1:9/x",
+               "TIDETABLE_DECISION_API_KEY": "k", "TIDETABLE_DECISION_MODEL": "m"}
+        for answer in (["allow"], {"choice": "allow", "confidence": "high"},
+                       {"choice": "allow", "confidence": 0.9, "probabilities": "x"},
+                       {"choice": "allow", "confidence": 0.9, "probabilities": {"deny": "n/a"}}):
+            with self.subTest(answer=answer):
+                resp = mock.MagicMock()
+                resp.read.return_value = json.dumps({"answers": {"q": answer}}).encode()
+                resp.__enter__.return_value = resp
+                with mock.patch.dict(os.environ, env), \
+                        mock.patch("urllib.request.urlopen", return_value=resp):
+                    v = tkrun.decide_command("frobnicate", adj)
+                self.assertEqual(v["decision"], "deny")
+
+    def test_run_proc_does_not_wait_on_a_pipe_a_descendant_holds(self):
+        # A grandchild that inherits stdout keeps the pipe open after the child exits. Waiting
+        # for pipe EOF (communicate) then blocked until the grandchild ended, and after a
+        # timeout kill with no limit at all. The runner waits on the process instead.
+        import time
+        child = ("import subprocess, sys; "
+                 "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                 "print(g.pid, flush=True)")
+        t0 = time.monotonic()
+        r = tkrun.run_proc([sys.executable, "-c", child], ".", timeout=120)
+        elapsed = time.monotonic() - t0
+        try:
+            gpid = int(r.out.split()[0])
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(gpid), "/F"], capture_output=True)
+            else:
+                os.kill(gpid, 9)
+        except (IndexError, ValueError, OSError):
+            pass
+        self.assertLess(elapsed, 30)
+        self.assertEqual(r.code, 0)
+        self.assertFalse(r.timed_out)
+        self.assertIn("pipe still held open", r.err)
+
+    def test_run_proc_timeout_still_kills_and_returns(self):
+        import time
+        t0 = time.monotonic()
+        r = tkrun.run_proc([sys.executable, "-c", "import time; print('hi', flush=True); time.sleep(60)"],
+                           ".", timeout=2)
+        self.assertLess(time.monotonic() - t0, 30)
+        self.assertTrue(r.timed_out)
+        self.assertIn("hi", r.out)
+
     def _run_claude_hook(self, event: dict, host: str = "", port: int = 0) -> dict | None:
         """The hook as Claude Code runs it: event on stdin, verdict JSON on stdout."""
         import io
@@ -1334,6 +1440,20 @@ class HubModeTests(unittest.TestCase):
         self.assertEqual(_git(self.s.work, "status", "--porcelain").strip(), "")
         self.assertNotIn("todo.json", _git(self.s.root, "log", f"main..{self.s.branch}",
                                            "--name-only", "--format="))
+
+    def test_a_failed_commit_never_leaves_the_hub_saying_done(self):
+        # `done` on a hub is visible to everyone at once and unblocks dependents, while the
+        # commit is local. Done used to go first; a commit that then failed left the hub
+        # saying done with nothing committed. Now the commit goes first, and its failure
+        # releases the claim instead.
+        def broken(*_a, **_k):
+            raise RuntimeError("git commit failed in test")
+        with mock.patch.object(tkrun.Runner, "commit_task", broken):
+            code, out = self.run_hub("done")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.hub_status(), "pending")
+        self.assertIn("RELEASED 1.1", out)
+        self.assertNotIn("1.1: add work file", _git(self.s.root, "log", self.s.branch, "--format=%s"))
 
     def test_owner_names_the_machine_so_two_runners_never_share_an_identity(self):
         import socket

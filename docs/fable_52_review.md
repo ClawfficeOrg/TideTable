@@ -163,12 +163,16 @@ integration guide now say so, and README documents the look commands.*
 ### Medium — runner (`tkrun.py`)
 
 **M8. A timed-out agent can hang the runner for good.** `tkrun.py:336-342`
+*Fixed 2026-12-17: `run_proc` waits on the process, not on pipe EOF. Test
+`test_run_proc_does_not_wait_on_a_pipe_a_descendant_holds`.*
 - After `_kill_tree`, the second `p.communicate()` has no timeout. A descendant outside the
   killed tree that inherited stdout (a build daemon, a detached MCP server) keeps the pipe
   open, and the runner waits past the task limit and the deadline with the claim held.
 - This is the non-`--follow` path, which is the default when stdout is not a tty.
 
 **M9. One bad request kills the adjudicator thread for the rest of the run.** `tkrun.py:468-521`
+*Fixed 2026-12-17: `_adj_answer` per connection, shape-checked verdicts, no client-supplied
+settings. Tests `test_adjudicator_service_*`, `test_a_malformed_verdict_is_a_deny_not_an_exception`.*
 - Only `ValueError` from `json.loads` is caught. A connection reset, a non-object body, or a
   non-numeric `confidence` from the decision server ends the thread.
 - Every later hook then fails closed, which denies every unlisted command.
@@ -182,6 +186,8 @@ integration guide now say so, and README documents the look commands.*
 - The comments nearby say the agent never sees the API key.
 
 **M11. Failures after the claim leave the task `in_progress` for the whole lease.**
+*Fixed 2026-12-17: `Runner.release_after_abort`; on a hub the commit precedes `done`/`look-defer`.
+Tests `test_an_abort_after_the_claim_releases_it`, `test_a_failed_commit_never_leaves_the_hub_saying_done`.*
 `tkrun.py:1241-1242`, `1600`, `1684-1688`, `2067-2069`
 - The abort path does not release the claim. Triggers found: a repo that tracks its own
   `opencode.json`, an unwritable `--events` path, a failed `git stash`.
