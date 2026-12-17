@@ -4,7 +4,8 @@ With `--server URL` (or `$TIDETABLE_SERVER`) the `todo_file` positional is a
 project **slug** on the hub, not a path, and the command becomes one HTTP call
 to the single-writer core API. This module maps argv to routes and prints what
 the server returned; it holds no DAG, claim, or lock logic (see AGENTS.md —
-`serve.py` owns that, over `cli.py`).
+`serve.py` owns that, over `cli.py`). A server only inherited from the
+environment yields to a `todo_file` that is an existing file (`server_url`).
 
 Output is the server's JSON payload, indented, whether or not `--json` was
 given (only `sidebar` without `--json` renders text): remote mode is for agents. Exit codes follow the local commands.
@@ -19,6 +20,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from tidetable.jsonio import env_get
 
@@ -59,7 +61,22 @@ class RemoteError(Exception):
 
 
 def server_url(args) -> str:
-    return (getattr(args, "server", None) or env_get("SERVER")).strip().rstrip("/")
+    """The hub URL, or "" for a local run.
+
+    `--server` always wins. A server only inherited from `$TIDETABLE_SERVER`
+    is ignored when `todo_file` is an existing file: a path given in another
+    shell must not become a slug (and, for `tkrun`, the cwd's repo). A file,
+    not just a path: a slug like "tidetable" names the package directory in a
+    checkout. Same rule as the Paseo plugin's `resolveConfig`.
+    """
+    explicit = (getattr(args, "server", None) or "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    inherited = env_get("SERVER").strip()
+    todo = getattr(args, "todo_file", None)
+    if inherited and todo and Path(todo).is_file():
+        return ""
+    return inherited.rstrip("/")
 
 
 def token(args) -> str:

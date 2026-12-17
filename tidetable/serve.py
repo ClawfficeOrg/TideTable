@@ -169,6 +169,40 @@ def allowed_slugs(headers: Mapping[str, str], registry: str = DEFAULT_REGISTRY,
     return list(slugs)
 
 
+def stream_scope(headers: Mapping[str, str], wanted: list[str] | None,
+                 registry: str = DEFAULT_REGISTRY,
+                 tokens_db: str | None = None) -> tuple[list[str] | None, bool]:
+    """Which slugs ``GET /api/stream`` may serve this caller. Returns (slugs, forbidden).
+
+    The stream route has no slug in its path, so the per-route gate in
+    ``bearer_auth`` cannot bind it to a project: without this a token minted for
+    one project read every project's events. A machine token needs the ``read``
+    scope, gets only its own slugs when it names none, and is refused (403) when
+    it names one it does not hold. The shared TK_API_TOKEN keeps ``wanted`` as
+    asked; ``None`` means every registry slug.
+    """
+    presented = _extract_presented(headers)
+    verified = None
+    if presented:
+        try:
+            verified = tokens_store.verify_token(
+                _resolve_tokens_db(registry, tokens_db), presented)
+        except (OSError, ValueError):
+            verified = None
+    if verified is None:
+        return wanted, False
+    slugs, scopes = verified
+    if "read" not in scopes and "*" not in scopes:
+        return None, True
+    if "*" in slugs:
+        return wanted, False
+    if wanted is None:
+        return list(slugs), False
+    if any(s not in slugs for s in wanted):
+        return None, True
+    return wanted, False
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser for `tidetable serve`."""
     parser = argparse.ArgumentParser(
@@ -1177,6 +1211,12 @@ class _Handler(BaseHTTPRequestHandler):
         ``SSE_HEARTBEAT_INTERVAL`` seconds. Stdlib only; ends on disconnect.
         """
         slugs, since = parse_stream_params(query, self.headers)  # type: ignore[arg-type]
+        slugs, forbidden = stream_scope(
+            self.headers,  # type: ignore[arg-type]
+            slugs, registry, getattr(self.server, "tokens_db", None))
+        if forbidden:
+            self._send_json(403, {"error": "forbidden for this project/scope"})
+            return
         if slugs is not None and not resolve_stream_slugs(slugs, registry):
             self._send_json(404, {"error": f"unknown slugs: {','.join(slugs)}"})
             return

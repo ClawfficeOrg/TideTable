@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`GET /api/stream` is token-scoped.** A machine token minted for one project could read every project's events, because the stream route has no slug for the auth gate to check. It now needs the `read` scope, gets only its own projects when it names none, and is refused with a 403 when `?slugs=` names one it does not hold. The shared `TK_API_TOKEN` still sees all.
 - The TUI stops retrying on a hub 401 or 403 and says what to change (`token rejected · set $TIDETABLE_TOKEN`, `no access to this project`) instead of backing off forever.
 - **Hub writes carry a base and a stale one is refused.** `POST /api/<slug>/start`, `/done`, `/reset` and `/status` took a `base` (the hub's event count when the caller decided) and answered `409 {"conflict": true, "task", "base", "current"}` when that task changed after it, without applying the write. A duplicate `done` still returned `already_done`.
 - **`POST /api/<slug>/edit`, `/look-defer` and `/look-clear` refused a stale base too.** They answered the same `409` conflict, left the task unchanged and appended the refusal to `<todo>.conflicts.jsonl`; a request without a base was still applied, as for start, done and status. `tidetable --server edit`, `look-defer` and `look-clear` took `--base N` and otherwise fetched the base just before the write. A duplicate `look-clear` kept its plain not-in-queue 409.
@@ -118,6 +119,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   persistent fault, a 4xx or a bad reply still denies. Before this, one `507
   Insufficient Storage` denied a harmless command and sent the agent off to work
   around it.
+- **An exported `TIDETABLE_SERVER` no longer turns a todo path into a hub
+  slug.** With the server only inherited from the environment, `tidetable
+  tkrun kill path/to/todo.json` run from another directory treated the path as
+  a slug, resolved the repo to the cwd and wrote STOP/KILL sentinels into
+  whatever repo you were standing in; the main CLI sent the path to the hub as
+  an unknown slug. An env-only server (`TIDETABLE_SERVER` or
+  `TASKERKEEPER_SERVER`) is now ignored when `todo_file` is an existing file,
+  the rule the Paseo sidebar already used. An explicit `--server` still wins,
+  and the runner's own hub-mode CLI calls now pass it explicitly.
 - **The opencode adjudicator bridge now loads in any repo.** The runner pointed
   `opencode.json` at `<worktree>/integrations/opencode/tk-adjudicator.ts`, which
   only exists in TideTable's own checkout. A copy now ships in the package

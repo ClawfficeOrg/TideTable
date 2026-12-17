@@ -2162,6 +2162,31 @@ class TestRemoteClient(unittest.TestCase):
             self.assertEqual(code, 1, extra)
             self.assertIn("unauthorized", out + err)
             self.assertEqual(Path(self.todo_path).read_text(encoding="utf-8"), before)
+    def test_env_only_server_yields_to_an_existing_todo_file(self):
+        from tidetable import remote
+
+        env = {"TIDETABLE_SERVER": self.url, "TIDETABLE_TOKEN": self.TOKEN}
+        with mock.patch.dict(os.environ, env):
+            args = cli.build_parser().parse_args(["list", self.todo_path])
+            self.assertFalse(remote.active(args))
+            self.assertIsNone(remote.reject_if_local_only(
+                cli.build_parser().parse_args(["convert", self.todo_path])))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(["list", self.todo_path, "--json"])
+            self.assertEqual(code, 0, out.getvalue())
+            self.assertIn("1.0.1", out.getvalue())
+            # a directory is not a todo file: "demo" stays a slug even when one exists
+            cwd = os.getcwd()
+            os.chdir(self.tmp.name)
+            self.addCleanup(os.chdir, cwd)
+            (Path(self.tmp.name) / "demo").mkdir()
+            self.assertTrue(remote.active(cli.build_parser().parse_args(["list", "demo"])))
+
+    def test_explicit_server_treats_an_existing_file_as_a_slug(self):
+        code, _, err = self.run_cli("list", self.todo_path, "--json")
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", err)
 
     def test_commands_without_a_hub_route_are_refused(self):
         code, out, _ = self.run_cli("convert", "demo")

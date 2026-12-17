@@ -1326,3 +1326,62 @@ class HubModeTests(unittest.TestCase):
                              "--model", "anthropic/stub", "--hours", "1"])
         self.assertEqual(code, 0, buf.getvalue())
         self.assertEqual(self.s.status(), "done")
+
+
+class EnvHubTargetTests(unittest.TestCase):
+    """An env-only `$TIDETABLE_SERVER` must not turn a todo *file* into a slug.
+
+    Otherwise `tkrun kill path/to/todo.json`, run from another repo, resolves
+    the repo to the cwd and writes its sentinels there.
+    """
+
+    def setUp(self):
+        self.s = Scratch()
+        self.addCleanup(self.s.close)
+        self.elsewhere = Path(self.s._tmp.name) / "elsewhere"
+        self.elsewhere.mkdir()
+        _git(self.elsewhere, "init", "-b", "main")
+        cwd = os.getcwd()
+        os.chdir(self.elsewhere)
+        self.addCleanup(os.chdir, cwd)
+        env = mock.patch.dict(os.environ, {"TIDETABLE_SERVER": "http://127.0.0.1:1",
+                                           "TIDETABLE_TOKEN": "x"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def target(self, *argv: str):
+        return tkrun.resolve_target(cli.build_parser().parse_args(list(argv)))
+
+    def test_env_only_hub_with_an_existing_file_is_local(self):
+        todo, root, hub = self.target("tkrun", "kill", str(self.s.todo))
+        self.assertIsNone(hub)
+        self.assertTrue(root.samefile(self.s.root))
+        self.assertTrue(todo.samefile(self.s.todo))
+
+    def test_kill_by_path_from_another_repo_writes_the_files_repo(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["tkrun", "kill", str(self.s.todo)])
+        self.assertEqual(code, 0, buf.getvalue())
+        self.assertTrue((self.s.root / ".tkrun" / "KILL").exists())
+        self.assertFalse((self.elsewhere / ".tkrun").exists())
+
+    def test_legacy_env_name_follows_the_same_rule(self):
+        with mock.patch.dict(os.environ, {"TASKERKEEPER_SERVER": "http://127.0.0.1:1"}):
+            del os.environ["TIDETABLE_SERVER"]
+            _, _, hub = self.target("tkrun", "kill", str(self.s.todo))
+        self.assertIsNone(hub)
+
+    def test_env_only_hub_with_a_slug_is_the_hub(self):
+        (self.elsewhere / "hub").mkdir()  # a directory named like the slug is still a slug
+        todo, root, hub = self.target("tkrun", "kill", "hub", "--repo", str(self.s.root))
+        self.assertEqual(hub, {"server": "http://127.0.0.1:1", "token": "x", "project": "hub"})
+        self.assertEqual(str(todo), "hub")
+        self.assertTrue(root.samefile(self.s.root))
+
+    def test_explicit_server_with_an_existing_file_is_the_hub(self):
+        _, root, hub = self.target("--server", "http://127.0.0.1:2", "tkrun", "kill",
+                                   str(self.s.todo), "--repo", str(self.s.root))
+        self.assertEqual(hub["server"], "http://127.0.0.1:2")
+        self.assertEqual(hub["project"], str(self.s.todo))
+        self.assertTrue(root.samefile(self.s.root))
