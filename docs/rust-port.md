@@ -453,6 +453,10 @@ Every mutation appends one line to `<todo>.events.jsonl` via `append_event`:
 `{"at", "event", ...fields}`, with `None` values dropped. The log is
 append-only and never rewritten. `history` replays it.
 
+The hub is stricter (`jsonio.commit`): event first, then the todo file, and if the
+second fails the log is truncated back. It ignores `TIDETABLE_EVENTS=0`, because the
+stale-write check counts lines. Both paths start a new line if the last one is torn.
+
 ---
 
 ## 6. Schema

@@ -12,8 +12,10 @@ import hmac
 import json
 import os
 import socket
+import sys
 import threading
 import time
+import traceback
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
@@ -22,7 +24,8 @@ from urllib.parse import urlsplit, parse_qsl
 from tidetable import cli
 from tidetable import sessions as sessions_store
 from tidetable import tokens as tokens_store
-from tidetable.jsonio import FileLock
+from tidetable import jsonio
+from tidetable.jsonio import FileLock, LockTimeout, WriteFailed
 
 #: Serializes write handlers in-process; the FileLock serializes across processes.
 #: Both are held for the whole reload-mutate-write cycle.
@@ -35,6 +38,11 @@ _WRITE_LOCK = threading.Lock()
 #: tidetable.tokens (1.4.1).
 #: most bytes read from an unauthenticated request body before answering 401/403.
 _UNAUTH_DRAIN_LIMIT = 64 * 1024
+
+#: Largest POST body the hub accepts; the biggest real ones are a task's text fields.
+_MAX_BODY = 1024 * 1024
+#: How much of an oversized body is read and thrown away so its sender sees the 413.
+_OVERSIZE_DRAIN_LIMIT = 16 * 1024 * 1024
 
 ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/projects"): "cmd_list",
@@ -98,7 +106,12 @@ def check_bearer(headers: Mapping[str, str],
         return False
     if not presented:
         return False
-    return hmac.compare_digest(presented, expected)
+    return _same_secret(presented, expected)
+
+
+def _same_secret(presented: str, expected: str) -> bool:
+    """Constant-time compare. As bytes: compare_digest raises on a non-ASCII str."""
+    return hmac.compare_digest(presented.encode("utf-8", "replace"), expected.encode("utf-8", "replace"))
 
 
 def tokens_db_for_registry(registry: str = DEFAULT_REGISTRY,
@@ -594,7 +607,9 @@ def event_base(todo_path: str) -> int:
     """The hub's version for a slug: how many events its log holds.
 
     A write carries the base it saw when it decided; the hub compares it with
-    this count to tell whether the task moved underneath the writer.
+    this count to tell whether the task moved underneath the writer. Every hub
+    write advances it or fails (`_commit`). A write by the local CLI beside the
+    hub counts only if its event was logged.
     """
     return len(cli.read_events(todo_path))
 
@@ -649,6 +664,51 @@ def _stale_base(todo_path: str, route: str, task_id: str, base: int, owner: str,
     return 409, {"conflict": True, "task": task_id, "base": base, "current": current}
 
 
+class BadRequest(ValueError):
+    """A request body field of the wrong type; answered with a 400."""
+
+
+def _str_list(body: Mapping[str, object], *names: str) -> list[str]:
+    """The first of `names` that is set, as a list of strings. A bare string is a list of one."""
+    for name in names:
+        value = body.get(name)
+        if value is None or value == "":
+            continue
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, list) and all(isinstance(v, str) for v in value):
+            return list(value)
+        raise BadRequest(f"{name} must be a list of strings")
+    return []
+
+
+def _opt_str(body: Mapping[str, object], *names: str, choices: tuple[str, ...] = ()) -> str | None:
+    """The first of `names` that is set, as a string, or None."""
+    for name in names:
+        value = body.get(name)
+        if value is None or value == "":
+            continue
+        if not isinstance(value, str):
+            raise BadRequest(f"{name} must be a string")
+        if choices and value not in choices:
+            raise BadRequest(f"invalid {name}: {value}")
+        return value
+    return None
+
+
+_COMPLEXITIES = ("Low", "Medium", "High", "Very High")
+_AGENT_TIERS = ("basic_dev_agent", "mid_dev_agent", "pro_dev_agent", "flagship")
+
+
+def _commit(data: dict, todo_path: str, event: str, **fields: object) -> None:
+    """Save a write and its event as one step (`jsonio.commit`). Every hub write goes through here.
+
+    ``_stale_base`` counts events, so a write whose event was lost would let the
+    next stale write through as fresh.
+    """
+    jsonio.commit(data, todo_path, cli.event_payload(event, **fields))
+
+
 def _body_truthy(value: object) -> bool:
     return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -673,13 +733,22 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
     ``cli.load_todo``, mutates with the ``cli`` functions the CLI itself uses
     (``set_status``/``claim_task``/``claimable_by``/``add_task``/... — never a
     local reimplementation, so ``set_status`` clearing of ``CLAIM_FIELDS`` and
-    ``claimable_by`` lease checks stay enforced), saves via ``cli.save_todo``
-    (atomic ``write_json``), and appends an event with the actor plus any
+    ``claimable_by`` lease checks stay enforced), saves with its event via
+    ``_commit`` (both or neither); the event names the actor plus any
     repo/branch/agent extras from the body.
 
     Returns (status, payload) where payload matches the CLI --json shape for
-    the same mutation.
+    the same mutation. Raises ``LockTimeout`` or ``WriteFailed`` when nothing
+    could be saved; the HTTP layer answers those with a 503.
     """
+    try:
+        return _handle_post(route, slug, body, registry, sessions_db)
+    except BadRequest as e:
+        return 400, {"error": str(e)}
+
+
+def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
+                 registry: str, sessions_db: str | None) -> tuple[int, dict]:
     if slug is None:
         return 400, {"error": "missing slug"}
     todo_path = todo_path_for_slug(slug, registry)
@@ -760,13 +829,12 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                     return 422, {"error": f"task {task_id} is blocked by: {', '.join(blocked)}"}
                 cli.set_status(data, task_id, "in_progress")
                 cli.claim_task(task, owner, lease)
-                cli.save_todo(data, todo_path)
-                cli.record_event(todo_path, "start", task=task_id, owner=owner,
-                                 **{"from": previous, "to": "in_progress"},
-                                 lease_expires_at=task.get("lease_expires_at"),
-                                 stolen_from=stolen_from,
-                                 forced=True if blocked else None,
-                                 **extras)
+                _commit(data, todo_path, "start", task=task_id, owner=owner,
+                        **{"from": previous, "to": "in_progress"},
+                        lease_expires_at=task.get("lease_expires_at"),
+                        stolen_from=stolen_from,
+                        forced=True if blocked else None,
+                        **extras)
                 _note_heartbeat(db, owner, slug, data_in, task_id,
                                 task.get("lease_expires_at"))
                 return 200, {
@@ -826,14 +894,13 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                 unblocked = cli.unblocked_by(data, task_id)
                 phase_done = cli.phase_is_complete(phase)
                 release = cli.release_state(phase) if phase_done else None
-                cli.save_todo(data, todo_path)
-                cli.record_event(todo_path, "done", task=task_id, owner=owner,
-                                 **{"from": previous, "to": "done"},
-                                 changelog=changelog_text,
-                                 filed_under=filed_under,
-                                 phase_complete=True if phase_done else None,
-                                 forced=True if blocked else None,
-                                 **extras)
+                _commit(data, todo_path, "done", task=task_id, owner=owner,
+                        **{"from": previous, "to": "done"},
+                        changelog=changelog_text,
+                        filed_under=filed_under,
+                        phase_complete=True if phase_done else None,
+                        forced=True if blocked else None,
+                        **extras)
                 _note_release(db, owner)
                 return 200, {
                     "task": task_id,
@@ -874,11 +941,10 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                                  f"{task.get('lease_expires_at')}; reset refused.",
                     }
                 cli.set_status(data, task_id, "pending")
-                cli.save_todo(data, todo_path)
-                cli.record_event(todo_path, "reset", task=task_id, owner=owner,
-                                 **{"from": previous, "to": "pending"},
-                                 released_claim=held_by,
-                                 **extras)
+                _commit(data, todo_path, "reset", task=task_id, owner=owner,
+                        **{"from": previous, "to": "pending"},
+                        released_claim=held_by,
+                        **extras)
                 _note_release(db, owner)
                 return 200, {
                     "task": task_id,
@@ -922,12 +988,11 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                 previous = task.get("status")
                 held_by = task.get("claimed_by")
                 cli.set_status(data, task_id, status, moved_to_text)
-                cli.save_todo(data, todo_path)
-                cli.record_event(todo_path, "status", task=task_id, owner=owner,
-                                 **{"from": previous, "to": status},
-                                 moved_to=moved_to_text, released_claim=held_by,
-                                 forced=True if held else None,
-                                 **extras)
+                _commit(data, todo_path, "status", task=task_id, owner=owner,
+                        **{"from": previous, "to": status},
+                        moved_to=moved_to_text, released_claim=held_by,
+                        forced=True if held else None,
+                        **extras)
                 return 200, {
                     "task": task_id,
                     "from": previous,
@@ -942,16 +1007,13 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
             return 400, {"error": "missing phase=<id>"}
         if not title:
             return 400, {"error": "missing title"}
-        prereqs = data_in.get("prerequisites") or data_in.get("prereq") or []
-        if isinstance(prereqs, str):
-            prereqs = [prereqs]
-        prereqs = list(prereqs)
-        touches = data_in.get("touches") or []
-        if isinstance(touches, str):
-            touches = [touches]
-        success = data_in.get("success") or []
-        if isinstance(success, str):
-            success = [success]
+        prereqs = _str_list(data_in, "prerequisites", "prereq")
+        touches = _str_list(data_in, "touches")
+        success = _str_list(data_in, "success")
+        goal = _opt_str(data_in, "goal")
+        complexity = _opt_str(data_in, "complexity", choices=_COMPLEXITIES)
+        parallel_group = _opt_str(data_in, "parallel_group", "parallelGroup")
+        tier_name = _opt_str(data_in, "tier", "agent_tier", "agentTier", choices=_AGENT_TIERS)
         with _WRITE_LOCK:
             with FileLock(todo_path):
                 data = cli.load_todo(todo_path)
@@ -959,31 +1021,27 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                 for dep in prereqs:
                     if cli.find_task(data, dep)[1] is None:
                         return 404, {"error": f"prerequisite {dep} does not exist"}
-                tier_name = (data_in.get("tier") or data_in.get("agent_tier")
-                             or data_in.get("agentTier"))
                 # A body "agent" is the audit identity for the event log, not a
                 # tier — only reuse it as the tier when it names a known tier.
                 agent_field = data_in.get("agent")
                 if tier_name is None and isinstance(agent_field, str):
-                    if agent_field in ("basic_dev_agent", "mid_dev_agent",
-                                       "pro_dev_agent", "flagship"):
+                    if agent_field in _AGENT_TIERS:
                         tier_name = agent_field
                 task = cli.add_task(
                     data,
                     phase_id,
                     title,
-                    goal=data_in.get("goal"),
+                    goal=goal,
                     prerequisites=prereqs,
-                    complexity=data_in.get("complexity"),
+                    complexity=complexity,
                     agent=tier_name,
-                    parallel_group=data_in.get("parallel_group") or data_in.get("parallelGroup"),
-                    touches=list(touches),
-                    success=list(success),
+                    parallel_group=parallel_group,
+                    touches=touches,
+                    success=success,
                     tiers=tiers,
                 )
                 if task is None:
                     return 404, {"error": f"phase {phase_id} not found"}
-                cli.save_todo(data, todo_path)
                 event_fields: dict = {
                     "task": task["id"],
                     "owner": owner,
@@ -993,7 +1051,7 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                 }
                 # Body extras win so repo/branch/agent audit fields always land.
                 event_fields.update(extras)
-                cli.record_event(todo_path, "add", **event_fields)
+                _commit(data, todo_path, "add", **event_fields)
                 return 200, {
                     "task": cli.task_summary(task, tiers),
                     "id": task["id"],
@@ -1010,10 +1068,8 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
             return 400, {"error": "missing title"}
         if not cli.PHASE_ID_RE.match(phase_id):
             return 400, {"error": f"invalid phase id {phase_id} (want MAJOR.MINOR)"}
-        prereqs = data_in.get("prerequisites") or data_in.get("prereq") or []
-        if isinstance(prereqs, str):
-            prereqs = [prereqs]
-        prereqs = list(prereqs)
+        prereqs = _str_list(data_in, "prerequisites", "prereq")
+        goal = _opt_str(data_in, "goal")
         after = data_in.get("after")
         after = str(after).strip() if after else None
         before = data_in.get("before")
@@ -1036,21 +1092,20 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                     data,
                     phase_id,
                     title,
-                    goal=data_in.get("goal"),
+                    goal=goal,
                     prerequisites=prereqs,
                     after=after,
                     before=before,
                 )
                 if phase is None:
                     return 409, {"error": f"phase {phase_id} already exists"}
-                cli.save_todo(data, todo_path)
                 event_fields: dict = {
                     "phase": phase["id"],
                     "owner": owner,
                     "title": phase.get("title", ""),
                 }
                 event_fields.update(extras)
-                cli.record_event(todo_path, "add-phase", **event_fields)
+                _commit(data, todo_path, "add-phase", **event_fields)
                 return 200, {"phase": phase, "id": phase["id"]}
 
     if route == "/api/{slug}/look-defer":
@@ -1091,11 +1146,10 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                                           f"{', '.join(blocked)}"}
                 cli.set_status(data, task_id, cli.LOOK)
                 task["human_look"] = note or task.get("human_look", "")
-                cli.save_todo(data, todo_path)
-                cli.record_event(todo_path, "look_defer", task=task_id, owner=owner,
-                                 **{"from": previous, "to": cli.LOOK}, note=note,
-                                 forced=True if (held or blocked) else None,
-                                 **extras)
+                _commit(data, todo_path, "look_defer", task=task_id, owner=owner,
+                        **{"from": previous, "to": cli.LOOK}, note=note,
+                        forced=True if (held or blocked) else None,
+                        **extras)
                 return 200, {
                     "task": task_id,
                     "from": previous,
@@ -1128,9 +1182,8 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                 target = "pending" if reject else "done"
                 cli.set_status(data, task_id, target)
                 task.pop("human_look", None)
-                cli.save_todo(data, todo_path)
-                cli.record_event(todo_path, "look_clear", task=task_id, owner=owner,
-                                 **{"from": cli.LOOK, "to": target}, **extras)
+                _commit(data, todo_path, "look_clear", task=task_id, owner=owner,
+                        **{"from": cli.LOOK, "to": target}, **extras)
                 return 200, {
                     "task": task_id,
                     "from": cli.LOOK,
@@ -1155,25 +1208,18 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
             for alias in aliases:
                 if alias not in data_in:
                     continue
-                value = data_in[alias]
-                if value is None:
-                    updates[key] = []
-                elif isinstance(value, str):
-                    updates[key] = [value]
-                elif isinstance(value, list):
-                    updates[key] = value
-                else:
-                    return 400, {"error": f"{key} must be a list of strings"}
+                updates[key] = _str_list(data_in, alias)      # null clears the list
                 break
         if not updates:
             return 400, {"error": "nothing to edit; pass at least one field"}
+        for key in ("title", "goal", "tests", "parallel_group"):
+            if updates.get(key) is not None and not isinstance(updates[key], str):
+                return 400, {"error": f"{key} must be a string"}
         if "title" in updates and not _text(updates["title"]):
             return 400, {"error": "title cannot be empty"}
-        if "complexity" in updates and updates["complexity"] not in (
-                "Low", "Medium", "High", "Very High"):
+        if "complexity" in updates and updates["complexity"] not in _COMPLEXITIES:
             return 400, {"error": f"invalid complexity: {updates['complexity']}"}
-        if "agent" in updates and updates["agent"] not in (
-                "basic_dev_agent", "mid_dev_agent", "pro_dev_agent", "flagship"):
+        if "agent" in updates and updates["agent"] not in _AGENT_TIERS:
             return 400, {"error": f"invalid agent: {updates['agent']}"}
         with _WRITE_LOCK:
             with FileLock(todo_path):
@@ -1197,9 +1243,8 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                 introduced = [e for e in after if e not in before]
                 if introduced:
                     return 422, {"error": "; ".join(introduced)}
-                cli.save_todo(data, todo_path)
-                cli.record_event(todo_path, "edit", task=task_id, owner=owner,
-                                 fields=sorted(updates), **extras)
+                _commit(data, todo_path, "edit", task=task_id, owner=owner,
+                        fields=sorted(updates), **extras)
                 tiers = cli.resolved_tiers(data, todo_path)
                 return 200, {
                     "task": cli.task_summary(task, tiers),
@@ -1283,7 +1328,7 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = 0
         raw = self.rfile.read(min(length, 65536)) if length else b""
-        if not expected or not presented or not hmac.compare_digest(presented, expected):
+        if not expected or not presented or not _same_secret(presented, expected):
             self._send_json(401, {"error": "unauthorized"})
             return
         try:
@@ -1323,7 +1368,7 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = 0
         raw = self.rfile.read(min(length, 65536)) if length else b""
-        if not expected or not presented or not hmac.compare_digest(presented, expected):
+        if not expected or not presented or not _same_secret(presented, expected):
             self._send_json(401, {"error": "unauthorized"})
             return
         try:
@@ -1339,7 +1384,58 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_json(201, entry)
 
+    def _refuse_oversized(self, length: int) -> None:
+        """413. Discards a moderately oversized body first: closing on unread data resets the
+        connection, and the sender would never see the answer."""
+        self.close_connection = True
+        left = length if length <= _OVERSIZE_DRAIN_LIMIT else 0
+        while left > 0:
+            chunk = self.rfile.read(min(left, 65536))
+            if not chunk:
+                break
+            left -= len(chunk)
+        self._send_json(413, {"error": f"request body is over {_MAX_BODY} bytes"})
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self._answered = True
+        super().send_response(code, message)
+
     def _handle(self) -> None:
+        """Route the request and answer it, whatever goes wrong.
+
+        An exception that leaves a handler closes the socket with no status, which a
+        client cannot tell from a network fault.
+        """
+        self._answered = False
+        try:
+            self._route()
+        except ConnectionError:
+            self.close_connection = True          # the client went away
+        except LockTimeout as e:
+            self._fail(503, "another process is writing this file; nothing was saved, try again", e)
+        except WriteFailed as e:
+            self._fail(503, "the hub could not write its files; nothing was saved", e)
+        except Exception as e:  # noqa: BLE001 - the last stop before a silent disconnect
+            self._fail(500, f"internal error ({type(e).__name__}); see the hub's log", e, trace=True)
+
+    def _fail(self, status: int, message: str, cause: Exception, trace: bool = False) -> None:
+        """Answer with an error, and tell the operator the request and cause.
+
+        Paths and exception text go to the log only. The query string goes to neither.
+        """
+        self.close_connection = True
+        print(f"{cli.utc_now()} {self.command} {urlsplit(self.path).path!r} -> {status}: "
+              f"{type(cause).__name__}: {cause}", file=sys.stderr)
+        if trace:
+            traceback.print_exception(type(cause), cause, cause.__traceback__, file=sys.stderr)
+        if self._answered:
+            return                                # headers are out; closing is all that is left
+        try:
+            self._send_json(status, {"error": message})
+        except OSError:
+            pass
+
+    def _route(self) -> None:
         raw_path = urlsplit(self.path).path
         if self.command == "POST" and raw_path == "/api/admin/projects":
             self._admin_register_project()
@@ -1420,6 +1516,9 @@ class _Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length", "0") or "0")
             except ValueError:
                 length = 0
+            if length > _MAX_BODY:
+                self._refuse_oversized(length)
+                return
             raw = self.rfile.read(length) if length > 0 else b""
             try:
                 body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
@@ -1471,6 +1570,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  registry: {args.registry}")
     print(f"  sessions: {server.sessions_db}")
     print(f"  tokens: {server.tokens_db}")
+    if not jsonio.events_enabled():
+        print("  events: TIDETABLE_EVENTS=0 is ignored for hub writes; stale-write checks need the log")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

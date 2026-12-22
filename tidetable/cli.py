@@ -585,9 +585,14 @@ def record_event(todo_file: str, event: str, **fields) -> None:
     "how many times did this task get reset, and by whom" — the questions that
     matter when an autonomous loop misbehaves unattended.
     """
+    append_event(todo_file, event_payload(event, **fields))
+
+
+def event_payload(event: str, **fields) -> dict:
+    """One event log line: time, name, and the fields that are set."""
     payload = {"at": utc_now(), "event": event}
     payload.update({k: v for k, v in fields.items() if v is not None})
-    append_event(todo_file, payload)
+    return payload
 
 
 def unmet_prereqs(data: dict, task: dict, phase: dict) -> list[str]:

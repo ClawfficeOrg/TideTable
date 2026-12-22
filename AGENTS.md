@@ -143,6 +143,11 @@ own IO errors on purpose: losing an audit line must never fail the write that
 produced it. Events go to `<file>.events.jsonl`, never into the todo file — the
 roadmap stays small and diffable, and a torn append costs one line.
 
+**On the hub the event is part of the write.** The stale-write check counts
+events, so `serve.py` saves only through `_commit` (`jsonio.commit`): todo file and
+event together, or neither and a 503. Never call `save_todo` or `record_event`
+there. Handlers may raise; `_Handler._handle` turns it into a JSON answer.
+
 **Writes are locked and atomic.** Mutating commands go through
 `with FileLock(path):`, reload inside the lock, and save via `write_json`, which
 writes a temp file and renames. Both live in `tidetable/jsonio.py`. Parallel

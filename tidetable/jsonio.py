@@ -28,6 +28,10 @@ class LockTimeout(RuntimeError):
     """Another process holds the lock and did not release it in time."""
 
 
+class WriteFailed(RuntimeError):
+    """The todo file or its event log could not be written; neither was changed."""
+
+
 def _pid_alive(pid: int) -> bool | None:
     """True/False if we can tell whether `pid` is running, None if we cannot.
 
@@ -417,12 +421,59 @@ def append_event(todo_path: str | Path, event: dict) -> None:
     if not events_enabled():
         return
     try:
-        path = events_path(todo_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        _append_jsonl(events_path(todo_path), event)
     except OSError:
         pass
+
+
+def _append_jsonl(path: Path, entry: dict) -> int:
+    """Append one line, all of it or none. Returns the size to truncate to, to undo it."""
+    line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "ab+") as f:
+        size = f.seek(0, os.SEEK_END)
+        if size:
+            f.seek(size - 1)
+            if f.read(1) != b"\n":
+                # A torn append. Close its line, or this entry is lost along with it.
+                line = b"\n" + line
+    try:
+        with open(path, "ab") as f:
+            f.write(line)
+    except OSError:
+        _truncate(path, size)
+        raise
+    return size
+
+
+def _truncate(path: Path, size: int) -> None:
+    try:
+        os.truncate(path, size)
+    except OSError:
+        pass
+
+
+def commit(data: dict, todo_path: str | Path, event: dict) -> None:
+    """Save the todo file together with its event, or raise WriteFailed and change neither.
+
+    For the hub, whose stale-write check counts events: a write saved without its
+    event would be invisible to the next writer. So unlike `append_event` this
+    ignores `TIDETABLE_EVENTS=0` and does not swallow errors. The event goes first
+    because it is the one that can be undone (truncated) even on a full disk. The
+    caller holds the FileLock, so nothing else appends in between.
+    """
+    path = events_path(todo_path)
+    try:
+        size = _append_jsonl(path, event)
+    except OSError as e:
+        raise WriteFailed(f"cannot append to {path}: {e}") from e
+    try:
+        write_json(data, todo_path)
+    except BaseException as e:
+        _truncate(path, size)
+        if isinstance(e, OSError):
+            raise WriteFailed(f"cannot write {todo_path}: {e}") from e
+        raise
 
 
 def conflicts_path(todo_path: str | Path) -> Path:
@@ -436,10 +487,7 @@ def append_conflict(todo_path: str | Path, entry: dict) -> None:
     Unlike `append_event` this ignores `TIDETABLE_EVENTS=0` and does not swallow
     errors: the conflict list is the only record of a write the hub threw away.
     """
-    path = conflicts_path(todo_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    _append_jsonl(conflicts_path(todo_path), entry)
 
 
 def read_conflicts(todo_path: str | Path) -> list[dict]:
@@ -456,7 +504,8 @@ def _read_jsonl(path: Path) -> list[dict]:
     if not path.is_file():
         return []
     out: list[dict] = []
-    with open(path, encoding="utf-8") as f:
+    # A line torn inside a character must cost that line, not every read of the log.
+    with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.strip()
             if not line:

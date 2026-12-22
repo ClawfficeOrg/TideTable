@@ -1619,8 +1619,8 @@ class TestServeHeartbeat(unittest.TestCase):
             self.assertEqual(len(payload["sessions"]), 1)
 
 
-class TestHubBase(unittest.TestCase):
-    """Hub writes carry a base; a stale one is refused with 409 onto the conflict list."""
+class HubFixture:
+    """A registry with one project, "demo", and direct calls into the route handlers."""
 
     def setUp(self):
         self.tmp = TemporaryDirectory()
@@ -1649,10 +1649,62 @@ class TestHubBase(unittest.TestCase):
     def statuses(self) -> dict:
         return {t["id"]: t["status"] for t in reload(self.todo_path)["phases"][0]["tasks"]}
 
+
+class TestHubBase(HubFixture, unittest.TestCase):
+    """Hub writes carry a base; a stale one is refused with 409 onto the conflict list."""
+
     def test_base_counts_events(self):
         self.assertEqual(self.base(), 0)
         self.assertEqual(self.post("start", {"task": "1.0.1", "owner": "a"})[0], 200)
         self.assertEqual(self.base(), 1)
+
+    def test_a_hub_write_is_counted_with_the_event_log_switched_off(self):
+        with mock.patch.dict(os.environ, {"TIDETABLE_EVENTS": "0"}):
+            seen = self.base()
+            self.assertEqual(self.post("start", {"task": "1.0.1", "owner": "a"})[0], 200)
+            self.assertEqual(self.post("done", {"task": "1.0.1", "owner": "a", "base": seen})[0], 409)
+
+    def test_a_write_whose_event_cannot_be_logged_is_not_saved(self):
+        before = Path(self.todo_path).read_bytes()
+        Path(self.todo_path + ".events.jsonl").mkdir()          # unwritable, on every platform
+        for route, body in (("start", {"task": "1.0.1", "owner": "a"}),
+                            ("add", {"phase": "1.0", "title": "New"}),
+                            ("add-phase", {"phase": "2.0", "title": "New"})):
+            with self.assertRaises(jsonio.WriteFailed, msg=route):
+                self.post(route, body)
+        self.assertEqual(Path(self.todo_path).read_bytes(), before)
+
+    def test_an_event_whose_write_failed_is_taken_back(self):
+        self.assertEqual(self.post("start", {"task": "1.0.2", "owner": "a"})[0], 200)
+        log = Path(self.todo_path + ".events.jsonl")
+        before = log.read_bytes()
+        with mock.patch.object(jsonio, "write_json", side_effect=OSError(28, "No space left")):
+            with self.assertRaises(jsonio.WriteFailed):
+                self.post("start", {"task": "1.0.1", "owner": "a"})
+        self.assertEqual(log.read_bytes(), before)
+        self.assertEqual(self.statuses()["1.0.1"], "pending")
+
+    def test_a_torn_event_line_does_not_swallow_the_next_one(self):
+        self.assertEqual(self.post("start", {"task": "1.0.1", "owner": "a"})[0], 200)
+        with open(self.todo_path + ".events.jsonl", "ab") as f:
+            f.write('{"event": "sta \u2713'.encode("utf-8")[:-1])  # cut inside a character
+        seen = self.base()
+        self.assertEqual(self.post("start", {"task": "1.0.2", "owner": "a"})[0], 200)
+        self.assertEqual(self.base(), seen + 1)
+        self.assertEqual(self.post("done", {"task": "1.0.2", "owner": "a", "base": seen})[0], 409)
+
+    def test_mistyped_fields_are_a_400_and_save_nothing(self):
+        before = Path(self.todo_path).read_bytes()
+        add = {"phase": "1.0", "title": "New"}
+        for route, body in (("add", {**add, "prerequisites": 5}), ("add", {**add, "touches": [1]}),
+                            ("add", {**add, "success": {"a": 1}}), ("add", {**add, "complexity": ["High"]}),
+                            ("add", {**add, "complexity": "Huge"}), ("add", {**add, "goal": 5}),
+                            ("add", {**add, "tier": "nope"}),
+                            ("add-phase", {"phase": "2.0", "title": "P", "prerequisites": True}),
+                            ("edit", {"task": "1.0.1", "touches": [1]}),
+                            ("edit", {"task": "1.0.1", "title": 5})):
+            self.assertEqual(self.post(route, body)[0], 400, (route, body))
+        self.assertEqual(Path(self.todo_path).read_bytes(), before)
 
     def test_stale_base_done_is_rejected_and_recorded(self):
         seen = self.base()
@@ -1862,6 +1914,83 @@ class TestHubBase(unittest.TestCase):
         code, out = run("--local", "conflicts", self.todo_path)
         self.assertEqual(code, 0)
         self.assertIn("1.0.1", out)
+
+
+class TestHubAlwaysAnswers(HubFixture, unittest.TestCase):
+    """Whatever goes wrong in a handler, the client gets a status and a JSON body."""
+
+    def setUp(self):
+        import io
+        import threading
+        from contextlib import redirect_stderr
+        from http.server import ThreadingHTTPServer
+
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"TK_API_TOKEN": "admin"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), serve._Handler)
+        self.server.daemon_threads = True
+        self.server.registry, self.server.sessions_db = self.registry, self.db
+        self.server.tokens_db = str(Path(self.tmp.name) / "tokens.db")
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.log = io.StringIO()
+        quiet = redirect_stderr(self.log)
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
+    def http(self, method: str, path: str, body: bytes = b"", bearer: bytes = b"admin") -> tuple[int, dict]:
+        import http.client
+
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=20)
+        self.addCleanup(conn.close)
+        conn.request(method, path, body=body or None, headers={"Authorization": b"Bearer " + bearer})
+        r = conn.getresponse()
+        return r.status, json.loads(r.read())
+
+    START = b'{"task": "1.0.1", "owner": "a"}'
+
+    def test_a_stuck_lock_is_a_503(self):
+        real = jsonio.FileLock
+        with real(self.todo_path), mock.patch.object(
+                serve, "FileLock", lambda path: real(path, timeout=0.1)):
+            status, payload = self.http("POST", "/api/demo/start", self.START)
+        self.assertEqual(status, 503)
+        self.assertIn("try again", payload["error"])
+        self.assertNotIn(self.tmp.name, payload["error"])       # the path is for the operator
+        self.assertIn("LockTimeout", self.log.getvalue())
+        self.assertIn("/api/demo/start", self.log.getvalue())
+
+    def test_an_unwritable_event_log_is_a_503(self):
+        Path(self.todo_path + ".events.jsonl").mkdir()
+        self.assertEqual(self.http("POST", "/api/demo/start", self.START)[0], 503)
+        self.assertEqual(self.statuses()["1.0.1"], "pending")
+
+    def test_an_unexpected_exception_is_a_500_with_no_details(self):
+        for method, path, target, body in (("GET", "/api/demo/list?token=q-secret", "handle_get", b""),
+                                           ("POST", "/api/demo/start", "handle_post", self.START)):
+            with mock.patch.object(serve, target, side_effect=RuntimeError("inner detail")):
+                status, payload = self.http(method, path, body)
+            self.assertEqual(status, 500)
+            self.assertNotIn("inner detail", payload["error"])
+        self.assertIn("inner detail", self.log.getvalue())
+        self.assertNotIn("q-secret", self.log.getvalue())
+        self.assertEqual(self.http("GET", "/api/demo/list")[0], 200)
+
+    def test_a_non_ascii_token_is_a_401(self):
+        for method, path in (("GET", "/api/demo/list"), ("GET", "/nope"), ("POST", "/api/admin/tokens"),
+                             ("POST", "/api/admin/projects")):
+            status, _ = self.http(method, path, b"{}" if method == "POST" else b"", "t\u00f6ken".encode())
+            self.assertEqual(status, 401, path)
+
+    def test_an_oversized_body_is_a_413(self):
+        big = b'{"title": "' + b"x" * (serve._MAX_BODY + 1) + b'"}'
+        self.assertEqual(self.http("POST", "/api/demo/add", big)[0], 413)
+        self.assertEqual(self.http("POST", "/api/demo/start", self.START)[0], 200)
 
 
 class TestServeStream(unittest.TestCase):

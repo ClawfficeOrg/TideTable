@@ -279,7 +279,8 @@ tidetable history docs/todo-v7.json --task 7.0.1
 
 Every transition appends a line to `<file>.events.jsonl` with the owner and
 timestamp, so a fleet that misbehaved overnight can be reconstructed. Disable
-with `TIDETABLE_EVENTS=0`.
+with `TIDETABLE_EVENTS=0`. A hub logs its own writes regardless, because its
+stale-write check counts them.
 
 ## Serving the Hub
 

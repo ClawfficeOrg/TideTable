@@ -176,7 +176,7 @@ tidetable history docs/todo-v7.json --task 7.0.1
 ```
 
 Every `start`, `done`, `reset`, `status`, `add`, and `release` appends one JSON
-line to `<file>.events.jsonl`. Set `TIDETABLE_EVENTS=0` to turn it off.
+line to `<file>.events.jsonl`. Set `TIDETABLE_EVENTS=0` to turn it off (a hub still logs its own writes).
 
 ## Which Model Runs a Task
 

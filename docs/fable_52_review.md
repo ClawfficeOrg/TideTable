@@ -2,7 +2,7 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1, M2, M6, M8–M13, M15 and M16 are fixed, each
+**Status (2026-12-22):** H1, H2, H3, M1, M2, M4–M6, M8–M13, M15 and M16 are fixed, each
 marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; the remaining Medium and Low items
 are open.
@@ -124,6 +124,9 @@ integration guide now say so, and README documents the look commands.*
   no rotation (known gap), so cost grows with history × clients.
 
 **M4. Stale-write detection rests on a log that is allowed to lose lines.**
+*Fixed 2026-12-22: `jsonio.commit` saves a hub write and its event together or not at all, also with
+`TIDETABLE_EVENTS=0`, and a torn line no longer swallows the next. Tests in `TestHubBase`. Unchanged,
+by design: without `--base` the CLI still takes the base at the moment of the write (last point).*
 `tidetable/serve.py:559-565`, `585-615`; `tidetable/jsonio.py:255-275`
 
 - The base is `len(read_events())`. `append_event` swallows IO errors by design and is
@@ -134,6 +137,9 @@ integration guide now say so, and README documents the look commands.*
   (`remote.py:239-242`), so the default CLI path only detects a race a few milliseconds wide.
 
 **M5. Unhandled exceptions in hub handlers drop the connection instead of answering.**
+*Fixed 2026-12-22: `_Handler._handle` answers every exception as JSON (503 for a stuck lock or a
+failed write, else 500) and logs it with method and path; mistyped fields are a 400, bodies over
+1 MiB a 413. Tests in `TestHubAlwaysAnswers`.*
 `tidetable/serve.py:1371-1379`, `1345-1352`
 
 - Only `FileNotFoundError` and `JSONDecodeError` are caught. `LockTimeout` (a stuck
