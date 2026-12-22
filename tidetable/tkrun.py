@@ -89,9 +89,10 @@ BASE_SHELL_DENY = GIT_REMOTE_DENY + GIT_LOCAL_DENY + TIDETABLE_DENY + SECRET_DEN
 OPENCODE_SHELL_DENY = GIT_REMOTE_DENY + TIDETABLE_DENY + SECRET_DENY
 # The runner's own credentials: never in an agent's environment. The runner makes its
 # tidetable calls itself, so the agent has no use for them. `agent_env_drop` adds names
-# (fnmatch patterns).
+# (fnmatch patterns). `Runner.env_drop` adds the names the config gives the decision model
+# and the leased lanes; use that, not this list, when starting a process.
 AGENT_ENV_DROP = ["TIDETABLE_TOKEN", "TASKERKEEPER_TOKEN", "TK_API_TOKEN", "TIDETABLE_SERVER",
-                  "TASKERKEEPER_SERVER"]
+                  "TASKERKEEPER_SERVER", "TIDETABLE_DECISION_*"]
 REVIEW_ALLOWED = ["Read", "Glob", "Grep", "Bash(git status*)", "Bash(git diff*)",
                   "Bash(git show*)", "Bash(git log*)"]
 
@@ -830,6 +831,22 @@ class Runner:
                 raise ValueError(f"lanes.{name}.fallback must be 'provider/model' (used when the lane is closed)")
             self.cfg["lanes"][name] = merged
 
+    def env_drop(self, provider: str = "") -> list[str]:
+        """Names to strip from a child process: every credential only the runner uses.
+
+        `provider` is the agent's provider. A leased lane's endpoint and key stay for a call
+        to that lane, because the generated opencode.json reads them with `{env:...}`; its
+        reservation key never does. Gates and merge commands pass no provider.
+        """
+        adj = {**ADJUDICATOR_DEFAULTS, **self.cfg["adjudicator"]}
+        names = {adj["endpoint_env"], adj["key_env"], adj["model_env"]}
+        needed: set[str] = set()
+        for name, lane in self.cfg["lanes"].items():
+            names |= {lane["reservation_key_env"], lane["endpoint_env"], lane["key_env"]}
+            if name == provider:
+                needed = {lane["endpoint_env"], lane["key_env"]}
+        return AGENT_ENV_DROP + sorted(names - needed) + list(self.cfg["agent_env_drop"])
+
     # ── leased lanes
     def lane_reservations(self, lane: dict) -> list[dict]:
         """Reservations from the booking API (read-only). Raises on any failure."""
@@ -1366,7 +1383,7 @@ REVIEW_RESULT: FAIL <short reasons, ';'-separated>
                                "TIDETABLE_ADJUDICATOR_PORT": str(self.adj_port)}
                 res = run_proc(call["argv"], self.root, stdin=call["stdin"], timeout=cap, follow=self.follow,
                                prefix=self.follow_prefix,
-                               drop=AGENT_ENV_DROP + list(self.cfg["agent_env_drop"]),
+                               drop=self.env_drop(provider),
                                env={"TIDETABLE_OWNER": self.owner, "TASKERKEEPER_OWNER": self.owner,
                                     **adj_env, **self.job_env})
             finally:
@@ -1512,7 +1529,7 @@ REVIEW_RESULT: FAIL <short reasons, ';'-separated>
         for name, cmd, cwd, bad in steps:
             self.say(f"gate: {name}")
             r = run_proc(cmd, cwd, timeout=self.gate_sec, env=self.job_env or None,
-                         drop=AGENT_ENV_DROP + list(self.cfg["agent_env_drop"]))
+                         drop=self.env_drop())
             with open(gate_log, "a", encoding="utf-8") as f:
                 f.write(f"== {name} exit {r.code}\n{r.out}\n{r.err}\n")
             if r.timed_out:
@@ -2055,7 +2072,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
             if git(self.root, "checkout", "--ours", "--", p).code:
                 return False
             r = run_proc(list(rules[p]), self.root, timeout=600,
-                         drop=AGENT_ENV_DROP + list(self.cfg["agent_env_drop"]))
+                         drop=self.env_drop())
             if r.code:
                 self.log(f"WARN {tid}: regenerating {p} failed: {(r.out + r.err).strip()[-200:]}")
                 return False

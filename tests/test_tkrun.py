@@ -63,7 +63,9 @@ if os.environ.get("STUB_SENTINEL"):
     open(os.environ["STUB_SENTINEL"], "w").write("x")
 if os.environ.get("STUB_ENVDUMP"):
     open(os.environ["STUB_ENVDUMP"], "w").write(
-        "|".join(k for k in ("TIDETABLE_TOKEN", "TIDETABLE_SERVER", "KEEP_ME") if k in os.environ))
+        "|".join(k for k in ("TIDETABLE_TOKEN", "TIDETABLE_SERVER", "TIDETABLE_DECISION_API_KEY",
+                             "TIDETABLE_DECISION_ENDPOINT", "MY_JEV_KEY", "MY_BOOKING_KEY", "MY_LANE_KEY",
+                             "KEEP_ME") if k in os.environ))
 if os.environ.get("STUB_TRACK"):
     open(os.environ["STUB_TRACK"], "a").write("s %s %f\n" % (tid, time.time()))
     time.sleep(float(os.environ.get("STUB_SLEEP", "1.0")))
@@ -479,6 +481,29 @@ class TKRunRunTests(unittest.TestCase):
         dump = s.root.parent / "envdump.txt"
         s.run("done", "--hours", "1", STUB_ENVDUMP=str(dump), TIDETABLE_TOKEN="tk-secret",
               KEEP_ME="1")
+        self.assertEqual(dump.read_text(), "KEEP_ME")
+
+    # Decision-model and lane credentials, under default and configured names.
+    RUNNER_KEYS = {"TIDETABLE_DECISION_API_KEY": "k", "TIDETABLE_DECISION_ENDPOINT": "http://x",
+                   "MY_JEV_KEY": "k", "MY_BOOKING_KEY": "k", "MY_LANE_KEY": "k"}
+    KEYED_CONFIG = {"review": {"enabled": False}, "adjudicator": {"key_env": "MY_JEV_KEY"},
+                    "lanes": {"leased": {"fallback": "anthropic/x", "key_env": "MY_LANE_KEY",
+                                         "reservation_key_env": "MY_BOOKING_KEY"}}}
+
+    def test_decision_and_lane_keys_are_not_in_the_agent_environment(self):
+        s = self.scratch()
+        s.set_config({"gate": [{"cmd": [sys.executable, "-c", "pass"]}], **self.KEYED_CONFIG})
+        dump = s.root.parent / "envdump.txt"
+        s.run("done", "--hours", "1", STUB_ENVDUMP=str(dump), KEEP_ME="1", **self.RUNNER_KEYS)
+        self.assertEqual(dump.read_text(), "KEEP_ME")
+
+    def test_gate_steps_do_not_see_decision_or_lane_keys(self):
+        s = self.scratch()
+        dump = s.root.parent / "gate-envdump.txt"
+        probe = ("import os,pathlib; pathlib.Path(%r).write_text(','.join(sorted(k for k in os.environ "
+                 "if k in %r)))" % (str(dump), (*self.RUNNER_KEYS, "KEEP_ME")))
+        s.set_config({"gate": [{"cmd": [sys.executable, "-c", probe]}], **self.KEYED_CONFIG})
+        s.run("done", "--hours", "1", KEEP_ME="1", **self.RUNNER_KEYS)
         self.assertEqual(dump.read_text(), "KEEP_ME")
 
     def test_agent_env_drop_hides_extra_names(self):
@@ -1354,6 +1379,19 @@ class LaneTests(unittest.TestCase):
             r = self.runner([self.rsv("12:00", "13:00")], margin=40)       # inside the margin
             self.assertEqual(r.lane_route("singularity", model),
                              ("opencode-go", "muse-spark-1.3-contributor"))
+
+    def test_lane_key_reaches_only_a_call_to_that_lane(self):
+        # opencode resolves {env:...} itself, so stripping the key there would break the lane.
+        r = self.runner([])
+        lane = r.cfg["lanes"]["singularity"]
+        own = {lane["endpoint_env"], lane["key_env"]}
+        self.assertFalse(own & set(r.env_drop("singularity")))
+        self.assertIn(lane["reservation_key_env"], r.env_drop("singularity"))
+        for other in ("opencode-go", "anthropic", ""):
+            self.assertLessEqual(own | {lane["reservation_key_env"]}, set(r.env_drop(other)))
+        # A user's own agent_env_drop still wins, even over the lane's key.
+        r.cfg["agent_env_drop"] = [lane["key_env"]]
+        self.assertIn(lane["key_env"], r.env_drop("singularity"))
 
     def test_route_falls_back_when_reservations_unreadable(self):
         r = self.runner([])

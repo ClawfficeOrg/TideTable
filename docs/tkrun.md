@@ -125,7 +125,7 @@ All keys optional; unknown keys are an error.
 | `push` | `true` pushes the run branch (never the base branch) to `origin` when the run ends. Default `false`; the agent itself is never allowed to push |
 | `repair` | the cleanup crew: `{"enabled": true, "attempts": 2, "model": ""}`. When a task's gate fails, a repair agent gets the gate output and the working tree and fixes it in place (any file, not only the task's), then the gate re-runs. The same crew takes a task whose agent reported FAILED, timed out, printed no result line, or said DONE with nothing changed, and finishes it from the partial work; after `attempts` failed repairs the task is parked as before. `model` is `provider/model`, empty = the task's own agent (set a stronger one here). Only failures that survive repair count toward `max_consecutive_failures` |
 | `merge_resolve` | map of repo-relative path → regenerate command (list). When a parallel job's merge conflicts only in these paths, the runner keeps the run branch's copy, runs the command in the run worktree, and commits the merge. Default `{"Cargo.lock": ["cargo", "update", "--workspace"]}`; any other conflicted path still fails the job and keeps its branch |
-| `agent_env_drop` | extra environment variable names (fnmatch patterns) to hide from the agent. The runner's own `TIDETABLE_TOKEN`, `TIDETABLE_SERVER`, `TASKERKEEPER_TOKEN` and `TK_API_TOKEN` are always hidden |
+| `agent_env_drop` | extra environment variable names (fnmatch patterns) to hide from the agent. The runner's own `TIDETABLE_TOKEN`, `TIDETABLE_SERVER`, `TASKERKEEPER_TOKEN` and `TK_API_TOKEN`, the decision-model variables (`TIDETABLE_DECISION_*` and the `adjudicator.*_env` names) and the lanes' variables are always hidden, from gate steps too; see Leased lanes for the one exception |
 | `human_check_pattern`, `human_check_exempt` | regexes for criteria that need a person |
 
 Gate step: `{name, cmd[], cwd, repo, when_changed[], append_changed, exclude[], fail_output_regex}`.
@@ -244,5 +244,7 @@ otherwise it routes that task to `fallback` (a missing key, a network error or n
 mean fallback). A task already running when the lease ends is not interrupted. Keys come only from
 the environment, so run under `infisical run`: `reservation_key_env`, `endpoint_env`, `key_env`
 (defaults are the `SINGULARITY_*` names). The generated `opencode.json` holds `{env:...}`
-references, never values. `model_options` default to `{"reasoning_effort": "none"}`.
+references, never values. All three variables are stripped from agents and gate steps, except that
+a call to the lane itself keeps its `endpoint_env` and `key_env`: opencode has to resolve them, so
+that agent can see that key. `model_options` default to `{"reasoning_effort": "none"}`.
 One task runs at a time, so a lane's second request slot is unused.

@@ -2,8 +2,8 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-17):** H1, H2, H3, M1, M2, M8, M9, M11, M15 and M16 are fixed, each
-marked below with its helper and test. The two AGENTS.md notes under Check results are
+**Status (2026-12-22):** H1, H2, H3, M1, M2, M8, M9, M10, M11, M15 and M16 are fixed,
+each marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; the remaining Medium and Low items
 are open.
 
@@ -185,6 +185,10 @@ settings. Tests `test_adjudicator_service_*`, `test_a_malformed_verdict_is_a_den
   any loopback client can set `min_confidence` and which env vars are read as endpoint and key.
 
 **M10. Agent processes inherit the decision-model and lane API keys.** `tkrun.py:93-94`
+*Fixed 2026-12-22: `Runner.env_drop` strips the default and configured names from agents, gates
+and merge commands. A lane's endpoint and key stay only for a call to that lane, since opencode
+resolves them itself. Tests `test_decision_and_lane_keys_are_not_in_the_agent_environment`,
+`test_gate_steps_do_not_see_decision_or_lane_keys`, `test_lane_key_reaches_only_a_call_to_that_lane`.*
 - `AGENT_ENV_DROP` covers the TideTable token and server only.
   `TIDETABLE_DECISION_API_KEY`, `TIDETABLE_DECISION_ENDPOINT` and the configured `key_env` /
   `reservation_key_env` names stay in the agent's and every gate's environment.

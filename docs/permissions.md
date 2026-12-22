@@ -41,8 +41,10 @@ Every command is decided by lists in `tidetable/tkrun.py`, passed to
 `SECRET_DENY` blocks `env`, `printenv`, `set`, `export`, `git config --list`,
 `cat *.env*` and the PowerShell `env:` drive. Independently, the runner strips
 its own `TIDETABLE_TOKEN`, `TIDETABLE_SERVER`, `TASKERKEEPER_TOKEN` and
-`TK_API_TOKEN` from the agent's environment, and `agent_env_drop` hides more by
-pattern. The prompt itself forbids printing environment variables, `.env` files
+`TK_API_TOKEN`, the decision-model variables and the leased-lane variables from
+the agent's environment and from gate steps, and `agent_env_drop` hides more by
+pattern. A call to a leased lane keeps that lane's endpoint and key, which
+opencode reads itself. The prompt itself forbids printing environment variables, `.env` files
 and credentials.
 
 The lists are `fnmatch` patterns checked **per sub-command**. A command line is

@@ -379,8 +379,9 @@ the whole model.
 The prompt also forbids printing env vars, `.env` files and credentials, and
 `SECRET_DENY` blocks `env`, `printenv`, `set`, `git config --list`, `cat *.env*`
 and the PowerShell `env:` drive. The runner's own `TIDETABLE_TOKEN`,
-`TIDETABLE_SERVER`, `TASKERKEEPER_TOKEN` and `TK_API_TOKEN` are stripped from the
-agent environment, and `agent_env_drop` hides more.
+`TIDETABLE_SERVER`, `TASKERKEEPER_TOKEN` and `TK_API_TOKEN`, plus the
+decision-model and lane keys, are stripped from the agent environment (a lane call
+keeps that lane's own key), and `agent_env_drop` hides more.
 
 ## Parallel jobs
 

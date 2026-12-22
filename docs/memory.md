@@ -164,7 +164,8 @@ What changed in one long dogfooding session driving Swaygent with
   `siblings` yet. Tested against stub agents; first real run is still to do.
 - **`--follow`** echoes agent output while it runs (default on a tty).
 - **Secrets stay out of the agent.** The runner's `TIDETABLE_TOKEN` and friends
-  are stripped from the agent environment, `agent_env_drop` hides more, the
+  and the decision-model and lane keys are stripped from the agent environment
+  (a lane call keeps that lane's own key), `agent_env_drop` hides more, the
   prompt forbids printing env/.env, and env-dumping commands are denied.
 - **A custom `agent_commands` entry that is really `opencode run` bypasses the
   runner's permissions** unless it sets `opencode_permissions: true`. It also
