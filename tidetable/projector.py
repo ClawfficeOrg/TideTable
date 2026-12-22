@@ -23,6 +23,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from tidetable.jsonio import read_in_place
+
 try:  # optional driver; sqlite fallback needs nothing
     import psycopg  # type: ignore[import-not-found]
 except Exception:  # pragma: no cover - driver presence varies
@@ -318,8 +320,7 @@ def project_once(registry_path: str | Path, conn: Any, seq: int | None = None) -
     ``{slug: {"ok": False, "error": ...}}`` when that slug failed — a dead
     repo path must not stop the other slugs (best-effort, like the event log).
     """
-    with open(registry_path, encoding="utf-8") as f:
-        registry = json.load(f)
+    registry = read_in_place(registry_path)
     report: dict = {}
     for entry in registry.get("projects", []) or []:
         slug = str(entry.get("slug", ""))

@@ -19,7 +19,7 @@ import traceback
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qsl
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from tidetable import cli
 from tidetable import sessions as sessions_store
@@ -239,8 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def load_registry(registry: str = DEFAULT_REGISTRY) -> dict:
     """Read the registry file (slug, repo_url, todo_path per project)."""
-    with open(registry, encoding="utf-8") as f:
-        data = json.load(f)
+    data = jsonio.read_in_place(registry)
     if not isinstance(data, dict):
         return {"projects": []}
     return data
@@ -359,14 +358,35 @@ SSE_POLL_INTERVAL = 1.0
 SSE_HEARTBEAT_INTERVAL = 15.0
 
 
-def parse_stream_params(query: Mapping[str, str],
-                        headers: Mapping[str, str] | None = None) -> tuple[list[str] | None, int]:
-    """Parse ``?slugs=a,b&since=SEQ`` plus ``Last-Event-ID`` fallback.
+#: Where a stream reader is: slug -> byte position in that project's event log. As text
+#: (``id:``, ``Last-Event-ID``, ``?since=``) it is ``slug:position,...``. A position belongs
+#: to one append-only log, so other projects, the subscription and equal timestamps cannot
+#: shift it; a single number over the merged list was shifted by all three.
+Cursor = dict[str, int]
 
-    Returns (slugs or None for all, since). ``since`` is a 1-based global
-    sequence over the merged event list; non-numeric values fall back to 0.
-    The query param wins; otherwise the ``Last-Event-ID`` request header
-    (reconnects from EventSource) is honored.
+
+def parse_cursor(raw: str) -> Cursor:
+    """Text to cursor. Anything unreadable, or an old numeric id, starts from the beginning:
+    a repeated event is harmless, a skipped one is not."""
+    cursor: Cursor = {}
+    for part in raw.split(","):
+        slug, sep, position = part.strip().rpartition(":")
+        if sep and slug and position.isascii() and position.isdigit() and len(position) < 19:
+            cursor[unquote(slug)] = int(position)
+    return cursor
+
+
+def format_cursor(cursor: Cursor) -> str:
+    return ",".join(f"{quote(slug, safe='')}:{position}" for slug, position in sorted(cursor.items()))
+
+
+def parse_stream_params(query: Mapping[str, str],
+                        headers: Mapping[str, str] | None = None) -> tuple[list[str] | None, Cursor]:
+    """Parse ``?slugs=a,b&since=ID`` plus ``Last-Event-ID`` fallback.
+
+    Returns (slugs or None for all, cursor). ``since`` is the ``id`` of the last
+    event seen. The query param wins; otherwise the ``Last-Event-ID`` request
+    header (reconnects from EventSource) is honored.
     """
     raw_slugs = (query.get("slugs") or query.get("slug") or "").strip()
     slugs: list[str] | None = None
@@ -376,13 +396,7 @@ def parse_stream_params(query: Mapping[str, str],
     if not since_raw and headers is not None:
         since_raw = str(headers.get("Last-Event-ID",
                                     headers.get("last-event-id", "")) or "").strip()
-    try:
-        since = int(since_raw) if since_raw else 0
-    except (TypeError, ValueError):
-        since = 0
-    if since < 0:
-        since = 0
-    return slugs, since
+    return slugs, parse_cursor(since_raw)
 
 
 def resolve_stream_slugs(wanted: list[str] | None,
@@ -396,54 +410,55 @@ def resolve_stream_slugs(wanted: list[str] | None,
     return [s for s in known if s in keep]
 
 
-def collect_stream_events(slugs: list[str] | None,
-                          registry: str = DEFAULT_REGISTRY) -> list[dict]:
-    """Merged replay list across slugs, oldest first, each stamped ``_seq``.
+def stream_events_since(slugs: list[str] | None, cursor: Cursor,
+                        registry: str = DEFAULT_REGISTRY) -> tuple[list[tuple[dict, str]], Cursor]:
+    """Events after ``cursor``: ([(event, id)], the cursor to continue from).
 
-    Reads the same ``*.events.jsonl`` tail the projector ingests (1.2.1), so
-    replay works with no DB. ``_seq`` is 1-based over the merged list sorted
-    by ``at`` (stable: file order breaks ties), which is what ``since`` filters on.
+    Reads the same ``*.events.jsonl`` the projector ingests (1.2.1), so replay
+    works with no DB, and only the bytes past the cursor. Projects are merged by
+    ``at``, but one project's events always stay in log order: each id says how
+    far every log was read, so going out of order would skip events on a reconnect.
     """
-    resolved = resolve_stream_slugs(slugs, registry)
-    merged: list[dict] = []
-    for slug in resolved:
+    current = {s: cursor.get(s, 0) for s in resolve_stream_slugs(slugs, registry)}
+    found: list[tuple[str, str, dict, int]] = []
+    ends: Cursor = {}
+    for slug, position in current.items():
         todo_path = todo_path_for_slug(slug, registry)
         if todo_path is None:
             continue
+        log = jsonio.events_path(todo_path)
         try:
-            events = cli.read_events(todo_path)
-        except (OSError, json.JSONDecodeError):
+            if log.stat().st_size == position:
+                continue
+            # A hub write appends its event first and takes it back if the save fails. Under
+            # the write lock the log holds only events that stay.
+            with _WRITE_LOCK:
+                size = log.stat().st_size
+            events, ends[slug] = jsonio.read_events_from(todo_path, position, size)
+        except OSError:
             continue
-        for event in events:
-            stamped = dict(event)
-            stamped.setdefault("slug", slug)
-            merged.append(stamped)
-    merged.sort(key=lambda e: str(e.get("at", "")))
-    for index, event in enumerate(merged, start=1):
-        event["_seq"] = index
-    return merged
+        latest = ""
+        for event, end in events:
+            latest = max(latest, str(event.get("at", "")))
+            found.append((latest, slug, {"slug": slug, **event}, end))
+    found.sort(key=lambda item: item[0])          # stable: log order holds within a slug
+    out: list[tuple[dict, str]] = []
+    for _, slug, event, end in found:
+        current[slug] = end
+        out.append((event, format_cursor(current)))
+    current.update(ends)
+    return out, current
 
 
-def stream_events_since(slugs: list[str] | None, since: int,
-                        registry: str = DEFAULT_REGISTRY) -> list[dict]:
-    """Replay slice: events with ``_seq`` strictly greater than ``since``."""
-    return [e for e in collect_stream_events(slugs, registry)
-            if int(e.get("_seq", 0)) > since]
-
-
-def format_sse(payload: dict, seq: int | None = None,
+def format_sse(payload: dict, event_id: str | None = None,
                event: str | None = None) -> str:
-    """One SSE frame: optional ``event:``/``id:`` lines plus ``data: {json}``.
-
-    The ``_seq`` stamp is transport-only and never serialized into ``data``.
-    """
-    body = {k: v for k, v in payload.items() if k != "_seq"}
+    """One SSE frame: optional ``event:``/``id:`` lines plus ``data: {json}``."""
     lines: list[str] = []
     if event:
         lines.append(f"event: {event}")
-    if seq is not None:
-        lines.append(f"id: {seq}")
-    lines.append(f"data: {json.dumps(body, ensure_ascii=False, sort_keys=True)}")
+    if event_id is not None:
+        lines.append(f"id: {event_id}")
+    lines.append(f"data: {json.dumps(payload, ensure_ascii=False, sort_keys=True)}")
     return "\n".join(lines) + "\n\n"
 
 
@@ -1276,7 +1291,7 @@ class _Handler(BaseHTTPRequestHandler):
         ``data: {json}`` frames, with a ``: heartbeat`` comment every
         ``SSE_HEARTBEAT_INTERVAL`` seconds. Stdlib only; ends on disconnect.
         """
-        slugs, since = parse_stream_params(query, self.headers)  # type: ignore[arg-type]
+        slugs, cursor = parse_stream_params(query, self.headers)  # type: ignore[arg-type]
         slugs, forbidden = stream_scope(
             self.headers,  # type: ignore[arg-type]
             slugs, registry, getattr(self.server, "tokens_db", None))
@@ -1292,24 +1307,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "keep-alive")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
-        last = since
         try:
-            for event in stream_events_since(slugs, last, registry):
-                seq = int(event.get("_seq", last + 1))
-                self.wfile.write(format_sse(event, seq).encode("utf-8"))
-                last = max(last, seq)
-            self.wfile.flush()
             next_beat = time.monotonic() + SSE_HEARTBEAT_INTERVAL
             while True:
-                time.sleep(SSE_POLL_INTERVAL)
-                for event in stream_events_since(slugs, last, registry):
-                    seq = int(event.get("_seq", last + 1))
-                    self.wfile.write(format_sse(event, seq).encode("utf-8"))
-                    last = max(last, seq)
+                events, cursor = stream_events_since(slugs, cursor, registry)
+                for event, event_id in events:
+                    self.wfile.write(format_sse(event, event_id).encode("utf-8"))
                 if time.monotonic() >= next_beat:
                     self.wfile.write(b": heartbeat\n\n")
                     next_beat = time.monotonic() + SSE_HEARTBEAT_INTERVAL
                 self.wfile.flush()
+                time.sleep(SSE_POLL_INTERVAL)
         except (BrokenPipeError, ConnectionResetError, ValueError):
             pass
 

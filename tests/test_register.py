@@ -13,6 +13,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+from tidetable import jsonio
 from tidetable import register
 from tidetable import serve
 
@@ -82,6 +83,77 @@ class AddProjectTest(unittest.TestCase):
             _, reason = register.add_project(str(registry), entry("chiton"))
             self.assertIn("already registered", reason)
             self.assertEqual(registry.read_text(encoding="utf-8"), before)
+
+
+class RegistryReadDuringWriteTest(unittest.TestCase):
+    """The registry cannot be replaced atomically, and requests read it without a lock."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.registry = Path(tmp.name) / "registry.json"
+        self.pending = Path(str(self.registry) + ".pending")
+        write_registry(self.registry, ["chiton"])
+
+    def slugs(self) -> list[str]:
+        return [p["slug"] for p in serve.load_registry(str(self.registry))["projects"]]
+
+    def test_readers_never_see_a_half_written_registry(self):
+        errors, reads, done = [], [], threading.Event()
+
+        def read():
+            while not done.is_set():
+                try:
+                    reads.append(len(self.slugs()))
+                except Exception as e:  # noqa: BLE001 - any failure is the bug
+                    errors.append(repr(e))
+
+        readers = [threading.Thread(target=read) for _ in range(3)]
+        for t in readers:
+            t.start()
+        try:
+            for i in range(60):
+                self.assertEqual(register.add_project(str(self.registry), entry(f"p{i}"))[1], "")
+        finally:
+            done.set()
+            for t in readers:
+                t.join()
+        self.assertEqual(errors, [])
+        self.assertGreater(len(reads), 0)
+        self.assertEqual(len(self.slugs()), 61)
+
+    def test_a_reader_holding_the_pending_copy_does_not_fail_the_write(self):
+        self.pending.write_bytes(b"{}")
+        with open(self.pending, "rb"):          # Windows cannot delete an open file
+            self.assertEqual(register.add_project(str(self.registry), entry())[1], "")
+        self.assertEqual(self.slugs(), ["chiton", "oarlock"])
+
+    def test_a_crash_in_the_middle_of_a_write_loses_nothing(self):
+        whole = self.registry.read_bytes()
+        self.pending.write_bytes(whole)
+        for torn in (b"", whole[:40], whole + b'"tail"}'):
+            self.registry.write_bytes(torn)
+            self.assertEqual(self.slugs(), ["chiton"], torn)
+        # The next registration repairs the file.
+        self.assertEqual(register.add_project(str(self.registry), entry())[1], "")
+        self.assertEqual([p["slug"] for p in json.loads(self.registry.read_bytes())["projects"]],
+                         ["chiton", "oarlock"])
+        self.assertFalse(self.pending.exists())
+
+    def test_a_crash_before_the_write_leaves_the_registry_as_it_was(self):
+        self.pending.write_bytes(b'{"projects": [')
+        self.assertEqual(self.slugs(), ["chiton"])
+
+    def test_a_registry_that_cannot_be_written_is_an_error_and_unchanged(self):
+        before = self.registry.read_bytes()
+        os.chmod(self.registry, 0o444)
+        self.addCleanup(lambda: os.chmod(self.registry, 0o644))
+        if os.access(self.registry, os.W_OK):
+            self.skipTest("running as root")
+        with self.assertRaises(jsonio.WriteFailed):
+            register.add_project(str(self.registry), entry())
+        self.assertEqual(self.registry.read_bytes(), before)
+        self.assertFalse(self.pending.exists())
 
 
 class AdminEndpointTest(unittest.TestCase):

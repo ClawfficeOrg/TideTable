@@ -298,7 +298,8 @@ for another owner's live claim unless the body sets `force`; `look-defer` also a
 task back to `pending` instead of `done`. `POST /api/<slug>/heartbeat` records agent
 presence (repo, branch, task) with a 180s staleness horizon, and
 `GET /api/stream` replays the event log as SSE; a machine token needs the `read`
-scope and sees only its own projects (403 when `?slugs=` names another).
+scope and sees only its own projects (403 when `?slugs=` names another). To resume,
+send the last frame's `id` as `Last-Event-ID` or `?since=`; treat it as opaque.
 `GET /api/projects` lists the
 registry's slugs and names, filtered to the projects the presented machine
 token may open (the shared `TK_API_TOKEN` sees all). Auth is a shared

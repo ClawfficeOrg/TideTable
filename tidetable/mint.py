@@ -23,9 +23,9 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 from tidetable import tokens as tokens_store
+from tidetable.jsonio import read_in_place
 from tidetable.serve import DEFAULT_REGISTRY
 
 ALLOWED_SCOPES = ("read", "write", "*")
@@ -35,7 +35,7 @@ ADMIN_PATH = "/api/admin/tokens"
 
 def registry_slugs(registry: str) -> set[str]:
     """Slugs in the registry file, so a typo cannot mint a token for nothing."""
-    data = json.loads(Path(registry).read_text(encoding="utf-8"))
+    data = read_in_place(registry)
     return {str(p["slug"]) for p in data.get("projects", []) if p.get("slug")}
 
 

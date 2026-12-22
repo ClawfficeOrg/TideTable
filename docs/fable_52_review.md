@@ -2,7 +2,7 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1, M2, M4–M6, M8–M13, M15 and M16 are fixed, each
+**Status (2026-12-22):** H1, H2, H3, M1–M13, M15 and M16 are fixed, each
 marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; the remaining Medium and Low items
 are open.
@@ -111,6 +111,8 @@ integration guide now say so, and README documents the look commands.*
   against a live claim (409).
 
 **M3. Stream sequence numbers are not stable, so reconnects can drop events.**
+*Fixed 2026-12-22: an event's id is now its position in each project's own log (`a:120,b:0`), and
+each poll reads only the bytes after it. Tests in `TestServeStream`.*
 `tidetable/serve.py:352-384`, `1189-1202`
 
 - `_seq` is the index in a list re-sorted by `at` (one-second resolution) on every poll, with
@@ -167,6 +169,9 @@ and for releasing. The `PermissionError` on unlink is fixed too. Tests
   first, closes it. The `PermissionError` on unlink is already in Known Gaps.
 
 **M7. The registry is rewritten in place while requests read it unlocked.**
+*Fixed 2026-12-22: `jsonio.write_in_place` keeps the full new content in `registry.json.pending`
+until the registry is complete, and `read_in_place` falls back to it. Tests in
+`RegistryReadDuringWriteTest`.*
 `tidetable/register.py:71-81`; `tidetable/serve.py:193-199`
 
 - `add_project` truncates and rewrites the file (in place on purpose, for Docker bind

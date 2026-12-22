@@ -340,8 +340,16 @@ class FileLock:
 
 
 def read_json(path: str | Path) -> dict:
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    for attempt in range(20):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except PermissionError:
+            # Windows refuses to open a file in the moment another process replaces it.
+            if os.name != "nt" or attempt == 19:
+                raise
+            time.sleep(0.01)
+    raise AssertionError("unreachable")
 
 
 def _replace_with_retry(tmp: str, target: Path, attempts: int = 8, delay: float = 0.05) -> None:
@@ -377,6 +385,68 @@ def write_json(data: dict, path: str | Path) -> None:
         except FileNotFoundError:
             pass
         raise
+
+
+def _pending_path(path: str | Path) -> Path:
+    return Path(str(path) + ".pending")
+
+
+def write_in_place(data: dict, path: str | Path) -> None:
+    """Rewrite an existing JSON file without replacing it. Caller holds the FileLock.
+
+    For a file `write_json` cannot rename over: a single-file bind mount in Docker.
+    That cannot be atomic, so the whole new content sits in `<path>.pending` until
+    the file is complete, and `read_in_place` uses it when it finds the file torn.
+    """
+    target, pending = Path(path), _pending_path(path)
+    content = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    try:
+        before = target.read_bytes()
+        with open(pending, "wb") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            with open(target, "r+b") as f:
+                f.write(content)
+                f.truncate()
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            if target.read_bytes() != before:
+                raise                     # torn: the pending copy is what readers now need
+            _drop_pending(pending)
+            raise
+    except OSError as e:
+        raise WriteFailed(f"cannot write {target}: {e}") from e
+    _drop_pending(pending)
+
+
+def _drop_pending(pending: Path) -> None:
+    """Best effort: Windows refuses while a reader has it open, and a leftover copy is only
+    read if the file itself is torn."""
+    for _ in range(20):
+        try:
+            pending.unlink(missing_ok=True)
+            return
+        except OSError:
+            time.sleep(0.01)
+
+
+def read_in_place(path: str | Path) -> dict:
+    """Read a file written by `write_in_place`, also during a write or after a crash in one."""
+    for attempt in range(5):
+        if attempt:
+            time.sleep(0.02)              # the write may have finished between the two reads
+        try:
+            return read_json(path)
+        except ValueError as e:           # not JSON, or cut inside a character
+            error = e
+        try:
+            return read_json(_pending_path(path))
+        except (OSError, ValueError):
+            pass
+    raise error
 
 
 # ---------------------------------------------------------------------------
@@ -498,6 +568,33 @@ def read_conflicts(todo_path: str | Path) -> list[dict]:
 def read_events(todo_path: str | Path) -> list[dict]:
     """Every event, oldest first. Unparseable lines are skipped, not fatal."""
     return _read_jsonl(events_path(todo_path))
+
+
+def read_events_from(todo_path: str | Path, offset: int,
+                     size: int) -> tuple[list[tuple[dict, int]], int]:
+    """Events between two byte positions: [(event, position after it)], and where to go on.
+
+    An offset that is not the start of a line in this log (it was rotated or
+    replaced) starts over. A last line without its newline is left for next time.
+    """
+    out: list[tuple[dict, int]] = []
+    with open(events_path(todo_path), "rb") as f:
+        if offset > size:
+            offset = 0
+        elif offset:
+            f.seek(offset - 1)
+            if f.read(1) != b"\n":
+                offset = 0
+        f.seek(offset)
+        for line in f.read(size - offset).split(b"\n")[:-1]:
+            offset += len(line) + 1
+            try:
+                event = json.loads(line.decode("utf-8", "replace"))
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict):
+                out.append((event, offset))
+    return out, offset
 
 
 def _read_jsonl(path: Path) -> list[dict]:

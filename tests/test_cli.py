@@ -1993,6 +1993,23 @@ class TestHubAlwaysAnswers(HubFixture, unittest.TestCase):
         self.assertEqual(self.http("POST", "/api/demo/start", self.START)[0], 200)
 
 
+class ReadDuringReplaceTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses the open")
+    def test_a_read_refused_while_the_file_is_replaced_is_retried(self):
+        with TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "todo.json")
+            jsonio.write_json({"a": 1}, path)
+            real, refusals = open, [PermissionError(13, "Permission denied")] * 3
+
+            def flaky(*args, **kwargs):
+                if refusals:
+                    raise refusals.pop()
+                return real(*args, **kwargs)
+
+            with mock.patch("builtins.open", flaky):
+                self.assertEqual(jsonio.read_json(path), {"a": 1})
+
+
 class TestServeStream(unittest.TestCase):
     """SSE live stream (1.2.2): replay, since, Last-Event-ID, frame format."""
 
@@ -2011,37 +2028,121 @@ class TestServeStream(unittest.TestCase):
         self.assertIn(("GET", "/api/stream"), serve.ROUTES)
 
     def test_format_sse_frame(self):
-        frame = serve.format_sse({"event": "done", "task": "1.0.1"}, seq=7)
-        self.assertTrue(frame.startswith("id: 7\n"))
+        frame = serve.format_sse({"event": "done", "task": "1.0.1"}, "demo:7")
+        self.assertTrue(frame.startswith("id: demo:7\n"))
         self.assertIn('data: {"event": "done", "task": "1.0.1"}', frame)
         self.assertTrue(frame.endswith("\n\n"))
-        # Transport-only _seq never leaks into data.
-        framed = serve.format_sse({"event": "done", "_seq": 7}, seq=7)
-        self.assertNotIn("_seq", framed.split("data:", 1)[1])
+
+    def _two_projects(self, tmp: str) -> tuple[str, dict[str, str]]:
+        """Projects "a" and "b", in that registry order. Returns (registry, slug -> todo path)."""
+        paths = {}
+        for slug in ("a", "b"):
+            paths[slug] = str(Path(tmp) / f"{slug}.json")
+            Path(paths[slug]).write_text(json.dumps(todo(phase("1.0", task("1.0.1")))), encoding="utf-8")
+        registry = str(Path(tmp) / "registry.json")
+        Path(registry).write_text(json.dumps({"projects": [
+            {"slug": s, "todo_path": p} for s, p in paths.items()]}), encoding="utf-8")
+        return registry, paths
+
+    @staticmethod
+    def _log(path: str, name: str, at: str = "2026-01-01T00:00:00Z") -> None:
+        jsonio.append_event(path, {"at": at, "event": name})
+
+    @staticmethod
+    def _names(events: list[tuple[dict, str]]) -> list[str]:
+        return [event["event"] for event, _ in events]
 
     def test_replay_and_since_filter(self):
         with TemporaryDirectory() as tmp:
             registry, todo_path, db = self._registry(tmp)
             cli.record_event(todo_path, "start", task="1.0.1", owner="w")
             cli.record_event(todo_path, "done", task="1.0.1", owner="w")
-            all_events = serve.collect_stream_events(["demo"], registry)
-            self.assertEqual(len(all_events), 2)
-            self.assertEqual([e["_seq"] for e in all_events], [1, 2])
-            replay = serve.stream_events_since(["demo"], 1, registry)
-            self.assertEqual(len(replay), 1)
-            self.assertEqual(replay[0]["event"], "done")
-            frame = serve.format_sse(replay[0], replay[0]["_seq"])
-            parsed = json.loads(frame.split("data:", 1)[1].strip())
-            self.assertEqual(parsed["task"], "1.0.1")
+            events, end = serve.stream_events_since(["demo"], {}, registry)
+            self.assertEqual(self._names(events), ["start", "done"])
+            replay, _ = serve.stream_events_since(["demo"], serve.parse_cursor(events[0][1]), registry)
+            self.assertEqual(self._names(replay), ["done"])
+            parsed = json.loads(serve.format_sse(*replay[0]).split("data:", 1)[1].strip())
+            self.assertEqual((parsed["task"], parsed["slug"]), ("1.0.1", "demo"))
+            self.assertEqual(serve.stream_events_since(["demo"], end, registry), ([], end))
+
+    def test_an_event_in_the_same_second_from_an_earlier_project_is_sent_once(self):
+        with TemporaryDirectory() as tmp:
+            registry, paths = self._two_projects(tmp)
+            self._log(paths["b"], "b1")
+            events, cursor = serve.stream_events_since(None, {}, registry)
+            self._log(paths["a"], "a1")                  # same second, sorts before b1
+            later, _ = serve.stream_events_since(None, cursor, registry)
+            again, _ = serve.stream_events_since(None, serve.parse_cursor(events[-1][1]), registry)
+            self.assertEqual((self._names(later), self._names(again)), (["a1"], ["a1"]))
+
+    def test_reconnecting_after_any_event_misses_and_repeats_nothing(self):
+        with TemporaryDirectory() as tmp:
+            registry, paths = self._two_projects(tmp)
+            for slug, name, second in (("a", "a1", 5), ("a", "a2", 3), ("b", "b1", 4), ("b", "b2", 9),
+                                       ("a", "a3", 9)):    # a2: the clock went back
+                self._log(paths[slug], name, f"2026-01-01T00:00:0{second}Z")
+            events, _ = serve.stream_events_since(None, {}, registry)
+            names = self._names(events)
+            self.assertEqual(sorted(names), ["a1", "a2", "a3", "b1", "b2"])
+            for i, (_, event_id) in enumerate(events):
+                rest, _ = serve.stream_events_since(None, serve.parse_cursor(event_id), registry)
+                self.assertEqual(self._names(rest), names[i + 1:], event_id)
+
+    def test_an_id_means_the_same_under_another_subscription(self):
+        with TemporaryDirectory() as tmp:
+            registry, paths = self._two_projects(tmp)
+            self._log(paths["a"], "a1")
+            self._log(paths["b"], "b1")
+            only_b, _ = serve.stream_events_since(["b"], {}, registry)
+            rest, _ = serve.stream_events_since(None, serve.parse_cursor(only_b[-1][1]), registry)
+            self.assertEqual(self._names(rest), ["a1"])
+
+    def test_a_replaced_log_starts_over_and_a_torn_line_waits(self):
+        with TemporaryDirectory() as tmp:
+            registry, paths = self._two_projects(tmp)
+            for name in ("one", "two", "three"):
+                self._log(paths["a"], name)
+            _, cursor = serve.stream_events_since(None, {}, registry)
+            log = Path(paths["a"] + ".events.jsonl")
+            log.write_bytes(b'{"event": "new"}\n{"event": "to')
+            events, cursor = serve.stream_events_since(None, cursor, registry)
+            self.assertEqual(self._names(events), ["new"])
+            with open(log, "ab") as f:
+                f.write(b'rn"}\n')
+            self.assertEqual(self._names(serve.stream_events_since(None, cursor, registry)[0]), ["torn"])
+
+    def test_an_event_that_is_taken_back_is_never_sent(self):
+        import threading
+
+        with TemporaryDirectory() as tmp:
+            registry, paths = self._two_projects(tmp)
+            seen: list = []
+            reader = threading.Thread(
+                target=lambda: seen.extend(serve.stream_events_since(None, {}, registry)[0]))
+
+            def fail(*_):
+                reader.start()                           # the event is in the log at this point
+                reader.join(0.3)
+                raise OSError(28, "No space left")
+
+            with serve._WRITE_LOCK, mock.patch.object(jsonio, "write_json", side_effect=fail):
+                with self.assertRaises(jsonio.WriteFailed):
+                    jsonio.commit({}, paths["a"], {"event": "ghost"})
+            reader.join()
+            self.assertEqual(seen, [])
 
     def test_parse_params_supports_last_event_id(self):
-        slugs, since = serve.parse_stream_params(
-            {"slugs": "a, b"}, {"Last-Event-ID": "4"})
+        slugs, cursor = serve.parse_stream_params(
+            {"slugs": "a, b"}, {"Last-Event-ID": "a:4,b:0"})
         self.assertEqual(slugs, ["a", "b"])
-        self.assertEqual(since, 4)
-        _, since_q = serve.parse_stream_params(
-            {"since": "2"}, {"Last-Event-ID": "9"})
-        self.assertEqual(since_q, 2)
+        self.assertEqual(cursor, {"a": 4, "b": 0})
+        _, cursor = serve.parse_stream_params(
+            {"since": "a:2"}, {"Last-Event-ID": "a:9"})
+        self.assertEqual(cursor, {"a": 2})
+        odd = {"odd,slug:1": 7}
+        self.assertEqual(serve.parse_cursor(serve.format_cursor(odd)), odd)
+        for unreadable in ("7", "", "a:-1", "a:x", ":3", "a:\u00b2"):   # "7": an older hub's id
+            self.assertEqual(serve.parse_cursor(unreadable), {}, unreadable)
 
 
 class TestHermeticEnv(unittest.TestCase):

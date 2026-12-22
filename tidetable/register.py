@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from tidetable.jsonio import FileLock
+from tidetable.jsonio import FileLock, read_in_place, write_in_place
 from tidetable.serve import DEFAULT_REGISTRY
 
 ADMIN_PATH = "/api/admin/projects"
@@ -66,19 +66,18 @@ def add_project(registry: str, body: object) -> tuple[dict, str]:
 
     The file is written in place, not replaced: a single-file bind mount in
     Docker cannot be renamed over, so ``os.replace`` would fail on the hub.
+    Requests read it without a lock, through ``read_in_place``.
     """
     path = Path(registry)
     with FileLock(path):
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = read_in_place(path)
         projects = data.get("projects", [])
         entry, reason = validate_project(body, {str(p.get("slug")) for p in projects})
         if reason:
             return {}, reason
         projects.append(entry)
         data["projects"] = projects
-        with path.open("w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
+        write_in_place(data, path)
     return entry, ""
 
 

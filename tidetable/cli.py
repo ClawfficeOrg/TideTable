@@ -48,6 +48,7 @@ from tidetable.jsonio import (
     env_get,
     FileLock,
     LockTimeout,
+    WriteFailed,
     append_conflict,
     append_event,
     conflicts_path,
@@ -2190,7 +2191,7 @@ def main(argv: list[str] | None = None) -> int:
         target = getattr(args, "todo_file", None) or getattr(args, "todo", None) or "input"
         print(f"✗ Invalid JSON in {target}: {e}")
         code = 1
-    except (LockTimeout, ValueError) as e:
+    except (LockTimeout, WriteFailed, ValueError) as e:
         print(f"Error: {e}")
         code = 1
     # Errors exit through here too: `python -m tidetable` and the script shims

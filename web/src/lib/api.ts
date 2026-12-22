@@ -4,7 +4,7 @@
 //   GET /api/projects      -> { projects: [{ slug, name, repo_url, todo_path, ... }] }
 //   GET /api/<slug>/list   -> cli.list_payload: { phases, summary }
 //   GET /api/stream        -> SSE frames, one JSON event per `data:` line
-//                            with `?slugs=a,b&since=SEQ` replay params.
+//                            with `?slugs=a,b&since=ID` replay params (ID = a frame's `id:`).
 //
 // BetterAuth OIDC note (Authentik is the IdP only):
 //   Browser login must NOT point at the core API directly — /api takes the
@@ -92,7 +92,8 @@ export function fetchProjectList(slug: string, opts: FetchOptions = {}): Promise
 }
 
 export interface StreamOptions extends FetchOptions {
-  since?: number;
+  /** The `id:` of the last frame seen; opaque, not a number. */
+  since?: string;
 }
 
 /**
@@ -107,7 +108,7 @@ export function subscribeStream(
 ): EventSource {
   const params = new URLSearchParams();
   if (slugs.length > 0) params.set('slugs', slugs.join(','));
-  if (opts.since) params.set('since', String(opts.since));
+  if (opts.since) params.set('since', opts.since);
   const query = params.toString();
   const url = `${API_BASE}/api/stream${query ? `?${query}` : ''}`;
   // NOTE: EventSource cannot send Authorization headers; authed streaming
