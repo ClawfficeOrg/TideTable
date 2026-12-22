@@ -2,8 +2,8 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1, M2, M8, M9, M10, M11, M12, M13, M15 and
-M16 are fixed, each marked below with its helper and test. The two AGENTS.md notes under Check results are
+**Status (2026-12-22):** H1, H2, H3, M1, M2, M6, M8–M13, M15 and M16 are fixed, each
+marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; the remaining Medium and Low items
 are open.
 
@@ -145,6 +145,11 @@ integration guide now say so, and README documents the look commands.*
 - Authenticated POST bodies are read with no size cap (`serve.py:1362`).
 
 **M6. Stale-lock recovery can hand the lock to two processes.**
+*Fixed 2026-12-22: `FileLock` re-checks and deletes under an OS-owned guard (`_guard`), for breaking
+and for releasing. The `PermissionError` on unlink is fixed too. Tests
+`test_a_late_breaker_does_not_remove_the_new_holders_lock`,
+`test_a_holder_whose_lock_was_broken_leaves_the_successors`,
+`test_the_guard_admits_one_and_survives_a_crash`, `test_release_waits_for_a_reader_of_the_lock_file`.*
 `tidetable/jsonio.py:141-165`, `178-185`
 
 - Two waiters both judge the lock stale. A unlinks it and creates its own. B, still acting

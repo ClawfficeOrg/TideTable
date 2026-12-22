@@ -40,6 +40,7 @@ Thumbs.db
 # TideTable
 # Lock files left behind by an interrupted CLI write
 *.json.lock
+*.json.lock.guard
 
 # TKRun runtime: run dir (log, transcripts, sentinels, pid). The runner also
 # adds these to .git/info/exclude; this keeps a fresh checkout clean too.

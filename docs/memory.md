@@ -69,7 +69,8 @@ pyproject.toml                           setuptools packaging, console script
   provider/model (v0.3.0).
 - Writes are lock-guarded (`<file>.lock`) and atomic (temp + rename). The lock
   records pid + host + time, and a lock whose holder is confirmed gone (or which
-  has aged past `stale_after`, default 300s) is broken automatically.
+  has aged past `stale_after`, default 300s) is broken automatically. Breaking and
+  releasing re-check the lock and delete it under `<file>.lock.guard`.
 - v0.5.0 made parallel execution real rather than advertised: claims with
   leases, `--disjoint` fan-out from `touches`, an append-only event log,
   complexity-driven tier selection, and an explicit `release` command.
@@ -285,11 +286,6 @@ What changed in one long dogfooding session driving Swaygent with
 - The lock is still cooperative. Stale locks now break themselves, but two
   processes racing on a filesystem without atomic `O_EXCL` (some network mounts)
   are still not protected.
-- `FileLock.__exit__` unlinks the lock file unguarded, so two processes racing on
-  one todo file can raise `PermissionError: [WinError 32]` when the other still
-  has it open. Observed once as an uncaught traceback out of `cmd_status`, not on
-  retry. Catch it like the existing `FileNotFoundError` rather than copying the
-  pattern into a rewrite.
 - A lease is not renewed while a task runs, so a task genuinely longer than the
   lease can be stolen mid-flight. Re-running `start` as the same owner refreshes
   it; a supervisor with long tasks should either do that periodically or raise

@@ -147,6 +147,7 @@ roadmap stays small and diffable, and a torn append costs one line.
 `with FileLock(path):`, reload inside the lock, and save via `write_json`, which
 writes a temp file and renames. Both live in `tidetable/jsonio.py`. Parallel
 agents are the entire point; a plain `open(path, "w")` reintroduces lost updates.
+Nothing deletes a lock file outside `FileLock`, which checks and deletes under `_guard`.
 
 **TideTable never calls a provider.** `agents.py` resolves a tier to a
 provider/model string and hands it to whoever is dispatching. Do not add an SDK

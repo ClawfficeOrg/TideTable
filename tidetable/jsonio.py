@@ -11,12 +11,17 @@ import os
 import socket
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterator
 
 #: A lock this old whose holder cannot be confirmed alive is presumed abandoned.
 #: Every legitimate hold is one command long — sub-second — so this is generous.
 DEFAULT_STALE_AFTER = 300.0
+
+#: How long a release waits for the guard, and for a reader to let go of the lock file.
+RELEASE_WAIT = 2.0
 
 
 class LockTimeout(RuntimeError):
@@ -123,6 +128,10 @@ class FileLock:
     records who took it and this breaks it back open when that holder is gone:
     positively dead by pid, or older than `stale_after` when the pid cannot be
     checked (a different machine on a shared filesystem, a recycled pid).
+
+    "Check whose lock this is, then delete it" is two steps, and the file at the
+    path can change hands in between. Everything that deletes the lock, breaking
+    or releasing, does both steps under `_guard`.
     """
 
     def __init__(
@@ -165,8 +174,8 @@ class FileLock:
         """Why the existing lock is abandoned, or None if it looks live."""
         try:
             age = max(0.0, time.time() - self.path.stat().st_mtime)
-        except FileNotFoundError:
-            return None
+        except (FileNotFoundError, PermissionError):
+            return None                   # gone, or (Windows) being deleted right now
 
         info = self.holder()
         pid = info.get("pid")
@@ -185,51 +194,145 @@ class FileLock:
             return f"held for {age:.0f}s with no reachable holder"
         return None
 
-    def _break(self, reason: str) -> None:
+    @contextmanager
+    def _guard(self, wait: float) -> Iterator[bool]:
+        """Exclusive right to delete the lock file; yields False if not obtained in `wait`s.
+
+        `<lock>.guard` is owned by the OS, not by its existence, so a crash frees it
+        and it never needs a staleness rule of its own.
+        """
+        path = str(self.path) + ".guard"
+        deadline = time.monotonic() + wait
+        fd: int | None = None
+        while fd is None:
+            try:
+                if os.name == "nt":
+                    # O_TEMPORARY: Windows deletes the file when the handle closes, however it closes.
+                    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY)
+                else:
+                    fd = self._flock(path)
+            except OSError:
+                pass                      # held, or on its way out
+            if fd is None:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(min(self.poll, 0.01))
         try:
-            self.path.unlink()
-        except FileNotFoundError:
+            yield fd is not None
+        finally:
+            if fd is not None:
+                if os.name != "nt":
+                    try:
+                        os.unlink(path)   # before the close: we still hold the flock
+                    except OSError:
+                        pass
+                os.close(fd)
+
+    @staticmethod
+    def _flock(path: str) -> int | None:
+        """An fd holding the flock on the file at `path`, or None when another process has it."""
+        import fcntl
+
+        fd = os.open(path, os.O_CREAT | os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # The last owner unlinked the file while we opened it: our lock guards nothing.
+            if os.path.samestat(os.fstat(fd), os.stat(path)):
+                return fd
+        except OSError:
+            pass
+        os.close(fd)
+        return None
+
+    def _break(self) -> bool:
+        """Delete the lock if it is still abandoned. True when it is out of the way."""
+        with self._guard(self.poll) as guarded:
+            if not guarded:
+                return False
+            # The verdict that brought us here may be about a lock someone else has already
+            # broken and replaced; deleting that one would put two processes inside.
+            reason = self._stale_reason()
+            if reason is None:
+                return False
+            try:
+                self.path.unlink()
+            except FileNotFoundError:
+                return True
+            except PermissionError:
+                return False              # Windows: someone has it open, so not abandoned yet
+            self.broke_stale_lock = reason
+            return True
+
+    def _create(self) -> bool:
+        """Take the lock if it is free. False when it exists."""
+        try:
+            self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return False
+        except PermissionError:
+            # Windows says this, not "exists", while a deleted lock is still open somewhere.
+            if os.name != "nt" or not os.access(self.path.parent, os.W_OK):
+                raise
+            return False
+        payload = {
+            "pid": os.getpid(),
+            "host": socket.gethostname(),
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        try:
+            os.write(self._fd, json.dumps(payload).encode("utf-8"))
+        except BaseException:
+            self._release()               # a full disk must not leave a nameless lock behind
+            raise
+        return True
+
+    def _release(self) -> None:
+        fd, self._fd = self._fd, None
+        if fd is None:
             return
-        self.broke_stale_lock = reason
+        with self._guard(RELEASE_WAIT):
+            # Proceed even unguarded: keeping the lock would block everyone until we exit.
+            try:
+                ours = os.path.samestat(os.fstat(fd), os.stat(self.path))
+            except OSError:
+                ours = False
+            os.close(fd)
+            if not ours:
+                return                    # broken while we held it; the path is a successor's lock
+            deadline = time.monotonic() + RELEASE_WAIT
+            while True:
+                try:
+                    self.path.unlink()
+                    return
+                except FileNotFoundError:
+                    return
+                except PermissionError:
+                    # Windows: a waiter is reading who holds it. That takes microseconds.
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.005)
 
     def __enter__(self) -> "FileLock":
         deadline = time.monotonic() + self.timeout
-        while True:
-            try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                payload = {
-                    "pid": os.getpid(),
-                    "host": socket.gethostname(),
-                    "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                }
-                os.write(self._fd, json.dumps(payload).encode("utf-8"))
-                return self
-            except FileExistsError:
-                reason = self._stale_reason()
-                if reason:
-                    self._break(reason)
-                    continue
-                if time.monotonic() >= deadline:
-                    info = self.holder()
-                    held_by = ""
-                    if info:
-                        held_by = (f" (held by pid {info.get('pid', '?')} on "
-                                   f"{info.get('host', '?')} since {info.get('at', '?')})")
-                    raise LockTimeout(
-                        f"could not acquire {self.path} within {self.timeout:g}s{held_by}; "
-                        f"delete it if no other agent is running"
-                    )
-                time.sleep(self.poll)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        while not self._create():
+            if self._stale_reason() and self._break():
+                continue
+            if time.monotonic() >= deadline:
+                info = self.holder()
+                held_by = ""
+                if info:
+                    held_by = (f" (held by pid {info.get('pid', '?')} on "
+                               f"{info.get('host', '?')} since {info.get('at', '?')})")
+                raise LockTimeout(
+                    f"could not acquire {self.path} within {self.timeout:g}s{held_by}; "
+                    f"delete it if no other agent is running"
+                )
+            time.sleep(self.poll)
+        return self
 
     def __exit__(self, *exc_info) -> None:
-        if self._fd is not None:
-            os.close(self._fd)
-            self._fd = None
-        try:
-            self.path.unlink()
-        except FileNotFoundError:
-            pass
+        self._release()
 
 
 def read_json(path: str | Path) -> dict:

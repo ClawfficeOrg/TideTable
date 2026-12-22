@@ -1394,6 +1394,65 @@ class StaleLockTest(unittest.TestCase):
             with jsonio.FileLock(path, timeout=0.1, stale_after=0.0) as lock:
                 self.assertIsNotNone(lock.broke_stale_lock)
 
+    @staticmethod
+    def plant_dead_lock(path: str) -> Path:
+        lock = Path(path + ".lock")
+        lock.write_text(json.dumps({"pid": 2147483647, "host": socket.gethostname(),
+                                    "at": "2020-01-01T00:00:00Z"}), encoding="utf-8")
+        return lock
+
+    def test_a_late_breaker_does_not_remove_the_new_holders_lock(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            lock_file = self.plant_dead_lock(path)
+            late = jsonio.FileLock(path, timeout=0.1)
+            self.assertTrue(late._stale_reason())       # judged stale, then descheduled
+            with jsonio.FileLock(path, timeout=1) as first:
+                self.assertTrue(first.broke_stale_lock)
+                self.assertFalse(late._break())
+                self.assertTrue(lock_file.exists())
+                with self.assertRaises(jsonio.LockTimeout):
+                    late.__enter__()
+                self.assertIsNone(late.broke_stale_lock)
+            self.assertEqual(sorted(p.name for p in Path(path).parent.glob("*.lock*")), [])
+
+    def test_the_guard_admits_one_and_survives_a_crash(self):
+        import subprocess
+        import sys
+
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            lock = jsonio.FileLock(path)
+            with lock._guard(1) as mine, jsonio.FileLock(path)._guard(0.05) as other:
+                self.assertEqual((mine, other), (True, False))
+            crash = ("import os,sys; from tidetable import jsonio; "
+                     "g=jsonio.FileLock(sys.argv[1])._guard(1); print(g.__enter__(),flush=True); os._exit(1)")
+            r = subprocess.run([sys.executable, "-c", crash, path], capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), "True", r.stderr)
+            with lock._guard(1) as again:
+                self.assertTrue(again)
+            self.assertFalse(Path(path + ".lock.guard").exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows refuses to delete a lock its holder has open")
+    def test_a_holder_whose_lock_was_broken_leaves_the_successors(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            slow = jsonio.FileLock(path).__enter__()
+            os.unlink(path + ".lock")                   # broken after stale_after
+            with jsonio.FileLock(path):
+                slow.__exit__(None, None, None)
+                self.assertTrue(Path(path + ".lock").exists())
+            self.assertFalse(Path(path + ".lock").exists())
+
+    def test_release_waits_for_a_reader_of_the_lock_file(self):
+        # On Windows a waiter reading who holds the lock blocks its deletion for a moment.
+        import threading
+
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            with jsonio.FileLock(path):
+                reader = open(path + ".lock", encoding="utf-8")
+                timer = threading.Timer(0.2, reader.close)
+                timer.start()
+            timer.join()
+            self.assertFalse(Path(path + ".lock").exists())
+
     def test_a_pre_lease_bare_pid_lock_is_still_understood(self):
         with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
             Path(path + ".lock").write_text("999999", encoding="utf-8")

@@ -422,6 +422,15 @@ its behaviour is a set of Windows-specific decisions.
   `broke_stale_lock`, which callers print as
   `! Broke a stale lock on todo.json.lock: holder pid 57584 is gone`.
 - Default timeout is 10s, polling every 50ms, then `LockTimeout`.
+- The lock file is only ever deleted under `<todo>.lock.guard`, after checking
+  again that it is still stale (breaking) or still ours by file identity
+  (releasing). Without that, a late breaker deletes the new holder's lock. The
+  guard is owned by the OS so a crash frees it: `flock` on POSIX, re-checking that
+  the path still names the locked file, and an exclusive create with
+  delete-on-close on Windows. Both implementations must use the same guard while
+  they share a file.
+- On Windows a reader blocks the delete (`WinError 32`) and a deleted file that is
+  still open refuses a create (`WinError 5`). Both are contention: retry.
 
 **Do not implement the liveness probe with `os.kill(pid, 0)` on Windows.**
 CPython maps that to `TerminateProcess`, so the POSIX "signal 0 just probes"
