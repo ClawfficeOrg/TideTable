@@ -191,5 +191,51 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(run["pid"], 4242)
 
 
+class RunStateTest(unittest.TestCase):
+    """`run_state` over a control dir: only a process known to be gone counts as gone."""
+
+    def state(self, *, alive, start="", stop=False, kill=False, ended=False, pid_file=True) -> dict:
+        import os
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest import mock
+
+        from tidetable import runs
+        with TemporaryDirectory() as tmp:
+            ctl = Path(tmp) / ".tkrun"
+            ctl.mkdir()
+            pid = os.getpid()
+            if pid_file:
+                (ctl / "pid").write_text(str(pid), encoding="ascii")
+            if start:
+                (ctl / "pid.start").write_text(f"{pid} {start}\n", encoding="utf-8")
+            for name, on in (("STOP", stop), ("KILL", kill)):
+                if on:
+                    (ctl / name).write_text("x", encoding="utf-8")
+            (ctl / "log.md").write_text(f"## 2026-10-14 run (pid {pid})\n"
+                                        + ("- 2026-10-14 03:00:00 END (deadline)\n" if ended else ""),
+                                        encoding="utf-8")
+            with mock.patch.object(runs, "_pid_alive", return_value=alive), \
+                    mock.patch.object(runs, "_pid_start", return_value="now"):
+                return runs.run_state(tmp)
+
+    def test_unknown_liveness_is_running_not_dead(self):
+        for sentinel in ({}, {"stop": True}, {"kill": True}):
+            run = self.state(alive=None, **sentinel)
+            self.assertEqual((run["status"], run["alive"]), ("running", None), sentinel)
+
+    def test_a_dead_runner_is_named_by_how_it_ended(self):
+        self.assertEqual(self.state(alive=False)["status"], "stale")
+        self.assertEqual(self.state(alive=False, stop=True)["status"], "stopped")
+        self.assertEqual(self.state(alive=False, kill=True)["status"], "killed")
+        self.assertEqual(self.state(alive=False, ended=True)["status"], "finished")
+
+    def test_a_reused_pid_is_not_the_runner(self):
+        self.assertEqual(self.state(alive=True, start="now")["status"], "running")
+        self.assertEqual(self.state(alive=True, start="earlier")["status"], "stale")
+        # After a clean end there is no pid file; the pid in the log header proves nothing.
+        self.assertEqual(self.state(alive=True, ended=True, pid_file=False)["status"], "finished")
+
+
 if __name__ == "__main__":
     unittest.main()

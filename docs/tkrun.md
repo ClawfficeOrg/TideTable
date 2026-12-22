@@ -155,7 +155,10 @@ with a vendored sibling lives in Zoid's `examples/specttyr`.
 - `tkrun stop` is cooperative: it writes the `STOP` sentinel, noticed between
   tasks, so the current one finishes. `tkrun kill` is the hard stop: it writes
   `KILL` *and* tree-kills the runner PID, so a mid-task agent subprocess dies
-  too. Task claims are left to expire on their own.
+  too. It signals the PID only if its start time matches the one the runner
+  recorded in `pid.start`. If it cannot confirm that, it leaves the process
+  alone and exits 1; a live runner still halts at its next check. Once the
+  runner itself is dead, `kill` cannot find agents it left behind. Task claims are left to expire on their own.
 - An opencode agent is denied only what must never happen: `git push`/`git tag`,
   `tidetable start|done|reset|status`, and commands that dump the environment or
   `.env` files. Local git (commit, checkout, stash) is allowed, because opencode

@@ -69,6 +69,53 @@ def _pid_alive(pid: int) -> bool | None:
         return None
 
 
+def _pid_start(pid: int) -> str | None:
+    """An opaque token for when `pid` started, or None if we cannot tell.
+
+    A pid is reused after a crash or reboot; pid plus start time is not. Compare
+    tokens for equality only: the format differs per platform.
+    """
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return None
+            handle = wintypes.HANDLE(handle)
+            try:
+                created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+                if not kernel32.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited),
+                                                ctypes.byref(kernel), ctypes.byref(user)):
+                    return None
+                return f"nt:{(created.dwHighDateTime << 32) | created.dwLowDateTime}"
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return None
+    try:
+        # The name in field 2 may hold spaces and parentheses, so split after the last one.
+        # starttime (field 22) counts from boot, so the boot id has to be part of the token.
+        fields = Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        return f"linux:{boot}:{fields[19]}"
+    except (OSError, IndexError):
+        pass
+    try:
+        import subprocess
+
+        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                           timeout=10, env={**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+        return f"ps:{' '.join(r.stdout.split())}" if r.returncode == 0 and r.stdout.strip() else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 class FileLock:
     """Cooperative lock on <target>.lock via exclusive create.
 

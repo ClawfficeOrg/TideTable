@@ -13,11 +13,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from tidetable.jsonio import _pid_alive
+from tidetable.jsonio import _pid_alive, _pid_start
 
 #: The runner's control directory, and the pre-0.11 name read as a fallback.
 RUN_DIR_NAME = ".tkrun"
 LEGACY_RUN_DIR_NAME = ".overnight"
+#: Beside `pid`: "<pid> <start token>", which tells the runner from a later process that got
+#: its pid. A separate file, so `pid` stays a bare number for everything that reads it.
+PID_START_NAME = "pid.start"
 
 _LOG_HEADER = re.compile(r"^## (\d{4}-\d{2}-\d{2}) run \(pid (\d+)\)")
 _LOG_WORKTREE = re.compile(r"on ([\w./-]+); deadline ([\d:]+)")
@@ -33,6 +36,34 @@ def control_dir(root: str | Path) -> Path:
     current = root / RUN_DIR_NAME
     legacy = root / LEGACY_RUN_DIR_NAME
     return legacy if (not current.exists() and legacy.exists()) else current
+
+
+def runner_process(ctl: Path) -> tuple[int | None, bool | None, bool]:
+    """(pid, alive, verified) for the runner recorded in `ctl`.
+
+    `alive` is False when the process is gone *or* the pid now belongs to another
+    process, and None when we cannot tell; treat None as alive. `verified` is True
+    only when the recorded start time matches: the one case where it is safe to
+    signal the pid.
+    """
+    try:
+        raw = (ctl / "pid").read_text(encoding="ascii", errors="replace").strip()
+    except OSError:
+        return None, False, False
+    if not (raw.isascii() and raw.isdigit()):
+        return None, False, False
+    pid = int(raw)
+    alive = _pid_alive(pid)
+    if alive is False:
+        return pid, False, False
+    try:
+        rec_pid, _, recorded = (ctl / PID_START_NAME).read_text(encoding="utf-8").strip().partition(" ")
+    except (OSError, UnicodeDecodeError):
+        return pid, alive, False          # a run started before start times were recorded
+    current = _pid_start(pid)
+    if rec_pid != raw or not recorded or current is None:
+        return pid, alive, False
+    return (pid, alive, True) if current == recorded else (pid, False, False)
 
 
 def _read_log(log_file: Path) -> dict:
@@ -64,38 +95,37 @@ def _read_log(log_file: Path) -> dict:
 def run_state(root: str | Path) -> dict | None:
     """Describe the run recorded under `root`, or None when there is nothing.
 
-    `status` is one of: `running` (pid alive, no END), `finished` (an END line),
+    `status` is one of: `running` (the runner is alive), `finished` (an END line),
     `stopped`/`killed` (a sentinel is present and nothing is alive), or
-    `stale` (a pid file whose process is gone and no END). Unknown liveness
-    (a platform that cannot tell) is reported as alive rather than dead, so a
-    live run is never hidden.
+    `stale` (the runner is gone and there is no END). Unknown liveness
+    (a platform that cannot tell) is reported as `running` rather than dead, so a
+    live run is never hidden; `alive` is then None.
     """
     root = Path(root)
     ctl = control_dir(root)
     if not ctl.exists():
         return None
-    pid_file = ctl / "pid"
     stop = (ctl / "STOP").exists()
     kill = (ctl / "KILL").exists()
-    raw = pid_file.read_text(encoding="ascii", errors="replace").strip() if pid_file.exists() else ""
-    pid = int(raw) if raw.isdigit() else None
+    pid, alive, _ = runner_process(ctl)
     log = _read_log(ctl / "log.md")
     if pid is None:
-        pid = log.get("pid")          # the header records it even between runs
-    alive = _pid_alive(pid) if pid is not None else None
+        # For display only: the header records it even between runs. A live runner always has
+        # a pid file, so this number is never probed; by now it may be someone else's.
+        pid = log.get("pid")
     ended = bool(log.get("ended"))
-    if kill:
-        status = "killed"
-    elif stop and not alive:
-        status = "stopped"
-    elif ended and not alive:
-        status = "finished"
-    elif alive:
+    if alive is not False:
         status = "running"
+    elif kill:
+        status = "killed"
+    elif stop:
+        status = "stopped"
+    elif ended:
+        status = "finished"
     elif pid is not None:
         status = "stale"
     else:
-        status = "finished" if ended else "unknown"
+        status = "unknown"
     return {
         "status": status,
         "pid": pid,

@@ -2,8 +2,8 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1, M2, M8, M9, M10, M11, M15 and M16 are fixed,
-each marked below with its helper and test. The two AGENTS.md notes under Check results are
+**Status (2026-12-22):** H1, H2, H3, M1, M2, M8, M9, M10, M11, M12, M13, M15 and
+M16 are fixed, each marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; the remaining Medium and Low items
 are open.
 
@@ -204,6 +204,10 @@ Tests `test_an_abort_after_the_claim_releases_it`, `test_a_failed_commit_never_l
   done with nothing committed.
 
 **M12. `tkrun kill` trusts a bare pid file, and misses the agents on POSIX.**
+*Fixed 2026-12-22: the runner records its start time in `pid.start`; `runs.runner_process` checks
+both, and `kill` signals only a confirmed match. On POSIX `_tree_kill` walks the process tree.
+Tests `test_kill_never_signals_a_reused_pid`, `test_kill_does_not_signal_a_pid_it_cannot_confirm`,
+`test_tree_kill_reaches_agents_in_their_own_session`.*
 `tkrun.py:295`, `2193-2196`, `2224-2235`
 - After a crash or reboot the pid file survives. If the pid has been reused, `tkrun kill`
   tree-kills an unrelated process. No start time or command line is compared.
@@ -211,6 +215,8 @@ Tests `test_an_abort_after_the_claim_releases_it`, `test_a_failed_commit_never_l
   the agent editing the worktree.
 
 **M13. Unknown liveness is treated as dead.** `tkrun.py:2022`; `runs.py:85-96`
+*Fixed 2026-12-22: `execute()` refuses to start and `run_state` says `running` unless the runner is
+known to be gone. Tests `test_a_second_run_is_refused_unless_the_first_is_known_dead`, `RunStateTest`.*
 - `_pid_alive` returns `None` when it cannot tell (access denied). `execute()` then starts a
   second supervisor, and `run_state` reports `stale`/`stopped`.
 - This contradicts the docstring above it and the AGENTS.md rule ("never assume dead").

@@ -814,6 +814,106 @@ class TKRunRunTests(unittest.TestCase):
         self.assertTrue((s.root / ".tkrun" / "KILL").exists())
         self.assertFalse((s.root / ".tkrun" / "pid").exists())
 
+    def pid_file(self, s: Scratch, pid: int, start: str | None) -> Path:
+        """Leave a runner's pid record on disk; `start` None is a run from before that was recorded."""
+        ctl = s.root / ".tkrun"
+        ctl.mkdir(exist_ok=True)
+        (ctl / "pid").write_text(str(pid), encoding="ascii")
+        if start is not None:
+            (ctl / "pid.start").write_text(f"{pid} {start}\n", encoding="utf-8")
+        return ctl / "pid"
+
+    def kill(self, s: Scratch) -> tuple[int, str, mock.Mock]:
+        import types
+
+        buf = io.StringIO()
+        with mock.patch.object(tkrun, "_tree_kill", return_value=True) as killed, redirect_stdout(buf):
+            code = tkrun.cmd_kill(types.SimpleNamespace(todo_file=str(s.todo), local=True))
+        self.assertTrue((s.root / ".tkrun" / "KILL").exists())
+        return code, buf.getvalue(), killed
+
+    def test_kill_never_signals_a_reused_pid(self):
+        # This process is alive but started at another time than the recorded runner.
+        s = self.scratch()
+        pid_file = self.pid_file(s, os.getpid(), "another-start")
+        code, out, killed = self.kill(s)
+        killed.assert_not_called()
+        self.assertEqual(code, 0, out)
+        self.assertFalse(pid_file.exists())
+        self.assertFalse((s.root / ".tkrun" / "pid.start").exists())
+
+    def test_kill_does_not_signal_a_pid_it_cannot_confirm(self):
+        s = self.scratch()
+        pid_file = self.pid_file(s, os.getpid(), None)
+        code, out, killed = self.kill(s)
+        killed.assert_not_called()
+        self.assertEqual(code, 1, out)
+        self.assertIn("cannot confirm", out)
+        self.assertTrue(pid_file.exists())
+
+    def test_kill_signals_the_recorded_runner(self):
+        from tidetable import jsonio
+
+        s = self.scratch()
+        self.pid_file(s, os.getpid(), jsonio._pid_start(os.getpid()))
+        code, out, killed = self.kill(s)
+        killed.assert_called_once_with(os.getpid())
+        self.assertEqual(code, 0, out)
+
+    @unittest.skipIf(os.name == "nt", "taskkill /T walks the tree on Windows")
+    def test_tree_kill_reaches_agents_in_their_own_session(self):
+        import signal
+        import subprocess
+        import time
+
+        # A "runner" whose agent has its own session and a child with yet another one.
+        agent = ("import subprocess,sys,time; g=subprocess.Popen([sys.executable,'-c','import time; "
+                 "time.sleep(60)'],start_new_session=True); print(g.pid,flush=True); time.sleep(60)")
+        runner = ("import subprocess,sys,time; a=subprocess.Popen([sys.executable,'-c',%r],"
+                  "start_new_session=True); print(a.pid,flush=True); time.sleep(60)" % agent)
+        # Shares this process's group, as a runner started from a script does.
+        p = subprocess.Popen([sys.executable, "-c", runner], stdout=subprocess.PIPE, text=True)
+        pids = [int(p.stdout.readline()), int(p.stdout.readline())]
+
+        def cleanup():
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            p.kill()
+            p.wait()
+            p.stdout.close()
+        self.addCleanup(cleanup)
+
+        def running(pid: int) -> bool:
+            r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+            return bool(r.stdout.strip()) and not r.stdout.strip().startswith("Z")
+        self.assertTrue(all(map(running, pids)))
+        self.assertTrue(tkrun._tree_kill(p.pid))
+        self.assertEqual(p.wait(timeout=10), -signal.SIGKILL)
+        until = time.monotonic() + 10
+        while any(map(running, pids)) and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertEqual([running(pid) for pid in pids], [False, False])
+
+    def test_a_second_run_is_refused_unless_the_first_is_known_dead(self):
+        s = self.scratch()
+        pid_file = self.pid_file(s, os.getpid(), None)
+        code, out = s.run("done")
+        self.assertEqual(code, 1)
+        self.assertIn("already running", out)
+        with mock.patch.object(tkrun.runs, "_pid_alive", return_value=None):
+            code, out = s.run("done")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be read", out)
+        self.assertEqual(s.status(), "pending")
+        # A pid that is someone else's now does not block a run, and the run cleans up after itself.
+        self.pid_file(s, os.getpid(), "another-start")
+        code, out = s.run("done")
+        self.assertEqual(code, 0, out)
+        self.assertFalse(pid_file.exists() or (s.root / ".tkrun" / "pid.start").exists())
+
     def test_dry_run_changes_nothing(self):
         s = self.scratch()
         code, out = s.run("done", "--dry-run")

@@ -128,6 +128,10 @@ was checking. `jsonio._pid_alive` uses `OpenProcess`/`GetExitCodeProcess` there
 and returns `None` when it cannot tell; a test asserts `os.kill` is never
 called. Unknown liveness falls back to lock age, never to "assume dead".
 
+**Never signal a recorded pid without its start time.** Pids are reused. Ask
+`runs.runner_process` and signal only when `verified` is true; `alive` is
+tri-state there, and None means "treat as running".
+
 **TideTable does not touch git except in `release --tag`.** `done` reports
 `release_ready` and stops. The last task of a phase is an ordinary task, and a
 tag created as its side effect appears at a moment nobody chose. Keep tagging

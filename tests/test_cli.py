@@ -1399,6 +1399,23 @@ class StaleLockTest(unittest.TestCase):
             Path(path + ".lock").write_text("999999", encoding="utf-8")
             self.assertEqual(jsonio.FileLock(path).holder(), {"pid": 999999})
 
+    def test_pid_start_is_stable_and_tells_processes_apart(self):
+        import subprocess
+        import sys
+        import time
+
+        mine = jsonio._pid_start(os.getpid())
+        self.assertTrue(mine)
+        time.sleep(1.1)                   # `ps` has one-second resolution
+        self.assertEqual(jsonio._pid_start(os.getpid()), mine)
+        p = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        try:
+            self.assertNotIn(jsonio._pid_start(p.pid), (None, mine))
+        finally:
+            p.communicate(b"\n")
+        self.assertIsNone(jsonio._pid_start(0))
+        self.assertIsNone(jsonio._pid_start(2147483647))
+
     def test_pid_probing_never_signals_the_process(self):
         # os.kill(pid, 0) terminates the process on Windows; this must not use it.
         with mock.patch("tidetable.jsonio.os.kill") as killed:

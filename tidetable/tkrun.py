@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from tidetable import jsonio
+from tidetable import jsonio, runs
 from tidetable.runs import LEGACY_RUN_DIR_NAME, RUN_DIR_NAME, control_dir
 
 # Shipped inside the package so a non-editable install, or a worktree of another repo,
@@ -752,6 +752,7 @@ class Runner:
         self.stop_file = self.run_root / "STOP"
         self.kill_file = self.run_root / "KILL"
         self.pid_file = self.run_root / "pid"
+        self.pid_start_file = self.run_root / runs.PID_START_NAME
         if self.hub:
             # The todo file is not in this repo: nothing of it is committed or diffed here.
             self.todo_rel = ""
@@ -2202,10 +2203,12 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
         if not self.cfg["gate"] and not self.review_enabled and not self.phase_enabled:
             raise RuntimeError("no gate and no review configured: nothing would verify a task. "
                                "Run `tidetable tkrun init` or enable review.")
-        if self.pid_file.exists():
-            old = self.pid_file.read_text().strip()
-            if old.isdigit() and jsonio._pid_alive(int(old)):
-                raise RuntimeError(f"already running (pid {old}, {self.pid_file})")
+        old, alive, _ = runs.runner_process(self.run_root)
+        if old is not None and alive is not False:
+            # Unknown counts as running: two supervisors would share one worktree.
+            raise RuntimeError(f"already running (pid {old}, {self.pid_file})" if alive else
+                               f"pid {old} may still be running this repo and its state cannot be read; "
+                               f"if you are sure it is gone, delete {self.pid_file}")
         if self.job_count > 1 and self.cfg["siblings"]:
             raise RuntimeError("--jobs > 1 is not supported together with `siblings` yet")
         # Nothing is running here (the pid check above passed), so a STOP or KILL sentinel
@@ -2228,6 +2231,9 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
         for sib in self.siblings:
             self.ensure_sibling_worktree(sib)
         self.run_dir.mkdir(parents=True, exist_ok=True)
+        # The start time first: a pid file without one is a runner `kill` may not signal.
+        self.pid_start_file.write_text(f"{os.getpid()} {jsonio._pid_start(os.getpid()) or ''}\n",
+                                       encoding="utf-8")
         self.pid_file.write_text(str(os.getpid()), encoding="ascii")
         self.log_enabled = True
         self.start_adjudicator()
@@ -2266,6 +2272,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
                      f"{counts['skipped']}, failed {counts['failed']}, quota-limited {counts['limited']}")
             self.stop_adjudicator()
             self.pid_file.unlink(missing_ok=True)
+            self.pid_start_file.unlink(missing_ok=True)
         return 0 if why in ("no more ready tasks", "deadline", "STOP file", "KILL file") else 1
 
 
@@ -2369,22 +2376,73 @@ def cmd_stop(args) -> int:
     return 0
 
 
+def _process_table() -> dict[int, tuple[int, int]]:
+    """POSIX: pid -> (parent pid, process group). /proc first: slim images have no `ps`."""
+    table: dict[int, tuple[int, int]] = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text(errors="replace").rpartition(")")[2].split()
+            table[int(stat.parent.name)] = (int(fields[1]), int(fields[2]))
+        except (OSError, IndexError, ValueError):
+            continue                      # it exited while we were reading
+    if table:
+        return table
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True,
+                             timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    for line in out.splitlines():
+        try:
+            pid, ppid, pgid = map(int, line.split())
+        except ValueError:
+            continue
+        table[pid] = (ppid, pgid)
+    return table
+
+
 def _tree_kill(pid: int) -> bool:
     """Kill a runner and its agent children. True if a signal was delivered."""
     if os.name == "nt":
         r = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
                            capture_output=True, text=True)
         return r.returncode == 0
+    import signal
+
+    # Agents run in their own sessions (`run_proc`), so the runner's process group does not
+    # include them. Freeze the runner so it cannot start another one, then walk the tree.
     try:
-        os.killpg(os.getpgid(pid), 9)
-        return True
-    except (OSError, ProcessLookupError):
-        pass
-    try:
-        os.kill(pid, 9)
-        return True
-    except (OSError, ProcessLookupError):
+        os.kill(pid, signal.SIGSTOP)
+    except OSError:
         return False
+    table = _process_table()
+    tree, queue = {pid}, [pid]
+    while queue:
+        parent = queue.pop()
+        for child, (ppid, _) in table.items():
+            if ppid == parent and child not in tree:
+                tree.add(child)
+                queue.append(child)
+    # A group is only ours when its leader is in the tree: a runner started from a script
+    # shares that script's group. Never this process or its group.
+    groups = {g for p in tree if p in table for g in [table[p][1]] if g in tree} - {os.getpgrp()}
+    for group in groups:
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except OSError:
+            pass
+    for child in tree - {pid, os.getpid()}:
+        try:
+            os.kill(child, signal.SIGKILL)
+        except OSError:
+            pass                          # already gone with its group
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass                              # it led one of the groups above
+    except OSError:
+        return False
+    return True
 
 
 def cmd_kill(args) -> int:
@@ -2395,9 +2453,10 @@ def cmd_kill(args) -> int:
     written so a runner that survives the signal still halts at its next check
     instead of claiming more work. Task claims are left alone: their leases
     expire on their own and the partial work stays in the run worktree.
-    """
-    from tidetable.jsonio import _pid_alive  # local import: supervisor-side only
 
+    The pid file outlives a crash or reboot, and the pid may be someone else's by
+    then, so nothing is signalled unless the recorded start time matches too.
+    """
     _, root, _ = resolve_target(args)
     rundir = control_dir(root)
     rundir.mkdir(parents=True, exist_ok=True)
@@ -2406,16 +2465,17 @@ def cmd_kill(args) -> int:
     if not pid_file.exists():
         print(f"KILL sentinel written: {rundir / 'KILL'} (no runner pid file; nothing to signal)")
         return 0
-    raw = pid_file.read_text(encoding="ascii").strip()
-    if not raw.isdigit():
+    pid, alive, verified = runs.runner_process(rundir)
+    if alive is False:
         pid_file.unlink(missing_ok=True)
-        print(f"KILL sentinel written; removed unreadable pid file ({raw!r})")
+        (rundir / runs.PID_START_NAME).unlink(missing_ok=True)
+        print("KILL sentinel written; removed unreadable pid file" if pid is None else
+              f"KILL sentinel written; runner pid {pid} already dead (stale pid file removed)")
         return 0
-    pid = int(raw)
-    if _pid_alive(pid) is False:
-        pid_file.unlink(missing_ok=True)
-        print(f"KILL sentinel written; runner pid {pid} already dead (stale pid file removed)")
-        return 0
+    if not verified:
+        print(f"KILL sentinel written; not signalling pid {pid}: cannot confirm it is the runner. "
+              f"A live runner halts at its next check; if pid {pid} is yours to stop, stop it yourself")
+        return 1
     if _tree_kill(pid):
         print(f"KILL sentinel written; signal delivered to runner pid {pid} (tree)")
         return 0
