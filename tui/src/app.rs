@@ -10,7 +10,7 @@ use tui_input::backend::crossterm::EventHandler;
 use crate::motion::{self, Motion};
 use crate::refresh::Conn;
 use crate::review::Ticks;
-use crate::source::{phase_of, Action, Snapshot, Source};
+use crate::source::{phase_of, Action, Snapshot};
 use crate::theme::{Status, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -193,8 +193,14 @@ pub struct App {
     /// Epoch seconds of the last successful snapshot, for the offline label.
     pub last_ok: Option<i64>,
     pub dialog: Option<Dialog>,
-    /// Confirmed by the user; [`run_pending`] executes it through the Source.
+    /// Confirmed by the user; main hands it to the worker through [`App::take_action`].
     pub pending: Option<Action>,
+    /// The action the worker is carrying out, e.g. `done 1.1`.
+    pub running: Option<String>,
+    /// Footer text while an answer is awaited; see [`App::set_waiting`].
+    pub waiting: Option<String>,
+    /// The user was told that quitting now leaves [`App::running`] unanswered.
+    pub quit_asked: bool,
     /// Last action result; `true` marks a refusal. Cleared by the next key.
     pub toast: Option<(String, bool)>,
     /// A todo file the user chose in the picker; main hands it to the source.
@@ -258,6 +264,9 @@ impl App {
             last_ok: None,
             dialog: None,
             pending: None,
+            running: None,
+            waiting: None,
+            quit_asked: false,
             toast: None,
             chosen: None,
             chosen_slug: None,
@@ -270,6 +279,8 @@ impl App {
             let before = motion::lanes(&self.snap);
             self.fx.queue(motion::changed(&before, &snap));
         }
+        self.ticks
+            .sync(&snap.project, &snap.look_queue, &snap.deferred_at);
         self.snap = snap;
         self.load = Load::Ready;
         for t in Tab::ALL {
@@ -441,14 +452,11 @@ impl App {
 
     pub fn toggle_tick(&mut self) {
         if let Some(Entry {
-            kind: Kind::Check {
-                task, idx, total, ..
-            },
+            kind: Kind::Check { task, idx, .. },
             ..
         }) = self.selected_entry()
         {
-            self.ticks
-                .toggle(&self.snap.project.clone(), &task, idx, total);
+            self.ticks.toggle(&self.snap.project, &task, idx);
         }
     }
 
@@ -489,7 +497,22 @@ impl App {
         self.split = pct.clamp(SPLIT_MIN, SPLIT_MAX);
     }
 
+    /// Quit, but say so first when a confirmed action has no answer yet.
+    fn ask_quit(&mut self) {
+        match &self.running {
+            Some(a) if !self.quit_asked => {
+                self.quit_asked = true;
+                self.toast = Some((format!("{a} has no answer yet; q again quits anyway"), true));
+            }
+            _ => self.quit = true,
+        }
+    }
+
     fn begin(&mut self, verb: char) {
+        if let Some(a) = &self.running {
+            self.toast = Some((format!("{verb}: wait for {a} to finish"), true));
+            return;
+        }
         let Some(e) = self.selected_entry() else {
             return;
         };
@@ -610,9 +633,8 @@ impl App {
             return;
         }
         match (k.code, k.modifiers) {
-            (KeyCode::Char('q'), _)
-            | (KeyCode::Esc, _)
-            | (KeyCode::Char('c'), KeyModifiers::CONTROL) => self.quit = true,
+            (KeyCode::Char('c'), KeyModifiers::CONTROL) => self.quit = true,
+            (KeyCode::Char('q'), _) | (KeyCode::Esc, _) => self.ask_quit(),
             (KeyCode::Char('j'), _) | (KeyCode::Down, _) => self.move_sel(1),
             (KeyCode::Char('k'), _) | (KeyCode::Up, _) => self.move_sel(-1),
             (KeyCode::Char('g'), _) | (KeyCode::Home, _) => self.set_sel(0),
@@ -683,24 +705,44 @@ impl App {
     }
 }
 
-/// Carry out the confirmed action through the source. A refusal is shown as the CLI worded it
-/// and leaves the snapshot untouched; success asks for a refresh.
-pub fn run_pending(app: &mut App, source: &mut impl Source) {
-    let Some(action) = app.pending.take() else {
-        return;
-    };
-    match source.act(&action) {
-        Ok(msg) => {
-            app.toast = Some((msg, false));
-            app.want_refresh = true;
-        }
-        Err(msg) => app.toast = Some((msg, true)),
-    }
-}
-
 impl App {
+    /// The confirmed action, for the worker to carry out; [`App::action_done`] takes its answer.
+    pub fn take_action(&mut self) -> Option<Action> {
+        let action = self.pending.take()?;
+        self.running = Some(format!("{} {}", action.verb(), action.id()));
+        Some(action)
+    }
+
+    /// A refusal is shown as the CLI worded it and leaves the snapshot untouched; success asks
+    /// for a refresh.
+    pub fn action_done(&mut self, result: Result<String, String>) {
+        self.running = None;
+        self.quit_asked = false;
+        self.want_refresh |= result.is_ok();
+        self.toast = Some(match result {
+            Ok(msg) => (msg, false),
+            Err(msg) => (msg, true),
+        });
+    }
+
+    /// `secs`: how long the worker has been on its job, `None` when idle. An action shows at
+    /// once, a refresh only when it is slow. Returns whether the footer changed.
+    pub fn set_waiting(&mut self, secs: Option<u64>) -> bool {
+        let text = match (secs, &self.running) {
+            (Some(s), Some(a)) => Some(format!("{a} · waiting {s}s")),
+            (Some(s), None) if s >= 2 && !self.is_offline() => Some(format!("refreshing · {s}s")),
+            _ => None,
+        };
+        let changed = text != self.waiting;
+        self.waiting = text;
+        changed
+    }
+
     /// Footer label for the connection: icon + word, never colour alone.
     pub fn conn_label(&self) -> Option<(Status, String)> {
+        if let Some(w) = &self.waiting {
+            return Some((Status::Pending, w.clone()));
+        }
         match self.conn {
             Conn::Local => None,
             Conn::Live => Some((Status::Done, "live".into())),
@@ -709,7 +751,11 @@ impl App {
                 let age = self.last_ok.map_or(String::new(), |t| {
                     format!(" · data {} old", fmt_age((self.now_epoch - t).max(0)))
                 });
-                Some((Status::Blocked, format!("offline · retry {retry_in}s{age}")))
+                let retry = match retry_in {
+                    0 => "retrying".to_string(),
+                    n => format!("retry {n}s"),
+                };
+                Some((Status::Blocked, format!("offline · {retry}{age}")))
             }
             Conn::Denied { forbidden: false } => Some((
                 Status::Blocked,

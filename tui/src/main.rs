@@ -1,16 +1,17 @@
-use std::path::PathBuf;
-use std::sync::mpsc;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyEventKind};
-use tidetable_tui::app::{run_pending, App, Load, ModeArg};
+use tidetable_tui::app::{App, Load, ModeArg};
 use tidetable_tui::hub::{spawn_stream, HubSource, StreamMsg, UreqHttp};
 use tidetable_tui::motion;
 use tidetable_tui::refresh::{Refresher, Watcher};
 use tidetable_tui::review::Ticks;
-use tidetable_tui::source::{Action, CliRunner, LocalSource, Snapshot, Source, SourceError};
+use tidetable_tui::source::{CliRunner, LocalSource, Snapshot, SourceError};
 use tidetable_tui::theme::Theme;
 use tidetable_tui::ui;
+use tidetable_tui::worker::{Answer, Worker};
 
 const USAGE: &str = "usage: tidetable-tui [TODO_FILE | SLUG] [--mode auto|standard|side|bottom] [--palette NAME]\n\
                      \x20                   [--read-only] [--owner NAME] [--server URL] [--token TOKEN] [--local]\n\
@@ -67,24 +68,33 @@ fn now_epoch() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-enum Backend {
-    Local(LocalSource<CliRunner>),
-    Hub(HubSource<UreqHttp>),
+/// Watch and read one hub project: its event stream and the thread that asks for snapshots.
+fn open_hub(
+    url: &str,
+    token: Option<String>,
+    slug: String,
+    owner: Option<String>,
+) -> Result<(Receiver<StreamMsg>, Worker), String> {
+    let http = UreqHttp::new(url, token.clone())?;
+    let (tx, rx) = mpsc::channel();
+    spawn_stream(UreqHttp::new(url, token)?, slug.clone(), tx);
+    let source = HubSource::new(http, slug).with_owner(owner);
+    Ok((rx, Worker::spawn(source)))
 }
 
-impl Source for Backend {
-    fn snapshot(&mut self) -> Result<Snapshot, SourceError> {
-        match self {
-            Backend::Local(s) => s.snapshot(),
-            Backend::Hub(s) => s.snapshot(),
-        }
+fn open_local(cwd: &Path, file: Option<PathBuf>, owner: Option<String>) -> Worker {
+    let mut local = LocalSource::new(CliRunner::default(), cwd.to_path_buf()).with_owner(owner);
+    if let Some(f) = file {
+        local.choose(f);
     }
-    fn act(&mut self, action: &Action) -> Result<String, String> {
-        match self {
-            Backend::Local(s) => s.act(action),
-            Backend::Hub(s) => s.act(action),
-        }
-    }
+    Worker::spawn(local)
+}
+
+fn or_exit<T>(r: Result<T, String>) -> T {
+    r.unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    })
 }
 
 /// What one refresh attempt did; `Denied` must halt the retry loop.
@@ -100,10 +110,10 @@ enum Refreshed {
     Failed,
 }
 
-/// One snapshot into the app.
-fn refresh(app: &mut App, source: &mut Backend) -> Refreshed {
+/// One snapshot, or the failure to get one, into the app.
+fn show(app: &mut App, result: Result<Snapshot, SourceError>, hub: bool) -> Refreshed {
     app.now_epoch = now_epoch();
-    match source.snapshot() {
+    match result {
         Ok(s) => {
             app.set_snapshot(s);
             app.last_ok = Some(app.now_epoch);
@@ -118,7 +128,7 @@ fn refresh(app: &mut App, source: &mut Backend) -> Refreshed {
             Refreshed::Denied { forbidden }
         }
         // A hub that drops out keeps the last snapshot on screen; the footer says it is stale.
-        Err(_) if matches!(source, Backend::Hub(_)) && app.load == Load::Ready => Refreshed::Stale,
+        Err(_) if hub && app.load == Load::Ready => Refreshed::Stale,
         Err(e) => {
             app.load = Load::Failed(e.to_string());
             Refreshed::Failed
@@ -171,9 +181,8 @@ fn main() {
     let owner = Some(tidetable_tui::source::default_owner(args.owner.clone()));
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut projects_picker: Option<Vec<(String, String)>> = None;
-    let (mut rx, mut source) = match &server {
+    let (mut rx, mut worker) = match &server {
         Some(url) => {
-            let http = |t: Option<String>| UreqHttp::new(url, t);
             let configured = tidetable_tui::slug::resolve(
                 args.file.clone(),
                 env("TIDETABLE_PROJECT"),
@@ -181,56 +190,23 @@ fn main() {
             );
             match configured {
                 Some(slug) => {
-                    let (main_http, stream_http) = match (http(token.clone()), http(token.clone()))
-                    {
-                        (Ok(a), Ok(b)) => (a, b),
-                        (Err(e), _) | (_, Err(e)) => {
-                            eprintln!("{e}");
-                            std::process::exit(2);
-                        }
-                    };
-                    let (tx, rx) = mpsc::channel();
-                    spawn_stream(stream_http, slug.clone(), tx);
-                    (
-                        Some(rx),
-                        Backend::Hub(HubSource::new(main_http, slug).with_owner(owner.clone())),
-                    )
+                    let (rx, w) = or_exit(open_hub(url, token.clone(), slug, owner.clone()));
+                    (Some(rx), Some(w))
                 }
                 None => {
                     // No slug anywhere: list what this token can see and let the user pick.
-                    let main_http = match http(token.clone()) {
-                        Ok(h) => h,
-                        Err(e) => {
-                            eprintln!("{e}");
-                            std::process::exit(2);
-                        }
-                    };
-                    match tidetable_tui::hub::list_projects(&main_http) {
-                        Ok(projects) => projects_picker = Some(projects),
-                        Err(e) => {
-                            eprintln!("{e}");
-                            std::process::exit(2);
-                        }
-                    }
-                    (
-                        None,
-                        Backend::Hub(
-                            HubSource::new(main_http, String::new()).with_owner(owner.clone()),
-                        ),
-                    )
+                    let http = or_exit(UreqHttp::new(url, token.clone()));
+                    projects_picker = Some(or_exit(tidetable_tui::hub::list_projects(&http)));
+                    (None, None)
                 }
             }
         }
         None => {
-            let mut local =
-                LocalSource::new(CliRunner::default(), cwd.clone()).with_owner(owner.clone());
-            if let Some(f) = &args.file {
-                local.choose(PathBuf::from(f));
-            }
-            (None, Backend::Local(local))
+            let file = args.file.as_ref().map(PathBuf::from);
+            (None, Some(open_local(&cwd, file, owner.clone())))
         }
     };
-    let mut hub = server.is_some();
+    let hub = server.is_some();
     let mut app = App::new(theme, args.mode, Ticks::open(&cwd, args.read_only));
     app.read_only = args.read_only;
     app.motion = motion::enabled(|k| std::env::var(k).ok());
@@ -243,13 +219,12 @@ fn main() {
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
     let _ = terminal.draw(|f| draw(f, &mut app));
     let mut refresher = Refresher::new(hub, Instant::now());
-    let picking = matches!(app.load, Load::PickProjects(_));
-    if !picking {
-        let outcome = refresh(&mut app, &mut source);
-        note(&mut refresher, outcome, hub, Instant::now());
-    }
+    app.want_refresh = true;
     let mut watcher = Watcher::default();
     let mut dirty = true;
+    // Sticky: a change seen while a snapshot is under way needs another one after it.
+    let mut pushed = false;
+    let mut died = false;
 
     while !app.quit {
         // Repaint only when something changed: an idle TUI costs no frames.
@@ -257,8 +232,10 @@ fn main() {
             break;
         }
         dirty = false;
-        // Fast wake-ups only while a pulse is live; otherwise block for the housekeeping tick.
-        let wait = if app.fx.live() { 50 } else { 250 };
+        // Fast wake-ups only while a pulse is live or an answer is due; otherwise block for the
+        // housekeeping tick.
+        let busy = worker.as_ref().is_some_and(Worker::busy);
+        let wait = if app.fx.live() || busy { 50 } else { 250 };
         match event::poll(Duration::from_millis(wait)) {
             Ok(true) => {
                 match event::read() {
@@ -277,7 +254,6 @@ fn main() {
         if app.fx.live() {
             dirty = true;
         }
-        let mut pushed = false;
         if let Some(rx) = &rx {
             for m in rx.try_iter() {
                 match m {
@@ -294,50 +270,60 @@ fn main() {
             if !watcher.is_for(&app.snap.todo_file) {
                 watcher = Watcher::for_todo(&app.snap.todo_file);
             }
-            pushed = watcher.changed();
+            pushed |= watcher.changed();
         }
 
-        if app.pending.is_some() {
-            run_pending(&mut app, &mut source);
-            dirty = true;
-        }
         if let Some(f) = app.chosen.take() {
-            if let Backend::Local(l) = &mut source {
-                l.choose(f);
-            }
+            worker = Some(open_local(&cwd, Some(f), owner.clone()));
+            app.load = Load::Loading;
             app.want_refresh = true;
+            dirty = true;
         }
         if let Some(slug) = app.chosen_slug.take() {
-            let url = server.clone().unwrap_or_default();
-            match (
-                UreqHttp::new(&url, token.clone()),
-                UreqHttp::new(&url, token.clone()),
-            ) {
-                (Ok(main_http), Ok(stream_http)) => {
-                    let (tx, new_rx) = mpsc::channel();
-                    spawn_stream(stream_http, slug.clone(), tx);
-                    source =
-                        Backend::Hub(HubSource::new(main_http, slug).with_owner(owner.clone()));
+            let url = server.as_deref().unwrap_or_default();
+            match open_hub(url, token.clone(), slug, owner.clone()) {
+                Ok((new_rx, w)) => {
                     rx = Some(new_rx);
-                    hub = true;
+                    worker = Some(w);
                     app.load = Load::Loading;
                     app.want_refresh = true;
-                    refresher = Refresher::new(hub, Instant::now());
-                    dirty = true;
+                    refresher = Refresher::new(hub, now);
                 }
-                (Err(e), _) | (_, Err(e)) => {
-                    app.load = Load::Failed(e);
-                    dirty = true;
-                }
+                Err(e) => app.load = Load::Failed(e),
             }
-        }
-        if !matches!(app.load, Load::PickProjects(_))
-            && (app.want_refresh || refresher.due(now, pushed))
-        {
-            app.want_refresh = false;
-            let outcome = refresh(&mut app, &mut source);
-            note(&mut refresher, outcome, hub, Instant::now());
             dirty = true;
+        }
+        if let Some(w) = &mut worker {
+            loop {
+                match w.poll(now) {
+                    Ok(Some(Answer::Snapshot(r))) => {
+                        let outcome = show(&mut app, r, hub);
+                        note(&mut refresher, outcome, hub, now);
+                    }
+                    Ok(Some(Answer::Acted(r))) => app.action_done(r),
+                    Ok(None) => break,
+                    Err(_) => {
+                        died = true;
+                        break;
+                    }
+                }
+                dirty = true;
+            }
+            if died {
+                break;
+            }
+            if let Some(action) = app.take_action() {
+                w.act(action, now);
+            }
+            if !w.busy() && (app.want_refresh || refresher.due(now, pushed)) {
+                app.want_refresh = false;
+                pushed = false;
+                w.snapshot(now);
+            }
+            if app.set_waiting(w.waiting(now).map(|d| d.as_secs())) {
+                app.now_epoch = now_epoch();
+                dirty = true;
+            }
         }
         let conn = refresher.conn(Instant::now());
         if conn != app.conn {
@@ -348,4 +334,11 @@ fn main() {
     }
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
     ratatui::restore();
+    if let Some(a) = &app.running {
+        eprintln!("quit before {a} was answered; check whether it went through");
+    }
+    if died {
+        eprintln!("internal error: the thread that reads the tasks stopped");
+        std::process::exit(1);
+    }
 }

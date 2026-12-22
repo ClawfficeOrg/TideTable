@@ -100,7 +100,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         f.buffer_mut()
             .set_style(body, Style::new().add_modifier(Modifier::DIM));
         draw_offline(f, app, area);
-    } else if app.is_denied() {
+    } else if app.is_denied() || app.waiting.is_some() {
         // Nothing to dim: the label carries the only useful information.
         draw_offline(f, app, area);
     }
@@ -108,7 +108,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_dialog(f, app, area);
 }
 
-/// Offline is the one state every mode must show, so it owns the bottom row's right edge.
+/// Offline, denied and waiting must show in every mode, so they own the bottom row's right edge.
 fn draw_offline(f: &mut Frame, app: &App, area: Rect) {
     let Some((st, text)) = app.conn_label() else {
         return;
@@ -251,7 +251,7 @@ fn draw_standard(f: &mut Frame, app: &mut App, area: Rect) {
     }
 
     let hints = app.hints();
-    let label = if app.is_offline() || app.is_denied() {
+    let label = if app.is_offline() || app.is_denied() || app.waiting.is_some() {
         None
     } else {
         app.conn_label()

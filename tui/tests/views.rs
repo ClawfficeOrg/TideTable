@@ -97,6 +97,7 @@ fn snap() -> Snapshot {
         details,
         disjoint: HashSet::from(["3.1.2".to_string()]),
         changelog: HashMap::from([("3.0.2".to_string(), "Theme: 5 palettes".to_string())]),
+        deferred_at: HashMap::new(),
     }
 }
 
@@ -491,7 +492,13 @@ fn no_color_frames_contain_no_fixed_colours() {
 
 // ---------------------------------------------------------------- actions
 
-use tidetable_tui::app::run_pending;
+/// What main and the worker do between them, without the thread.
+fn run_pending(a: &mut App, src: &mut impl Source) {
+    if let Some(action) = a.take_action() {
+        let answer = src.act(&action);
+        a.action_done(answer);
+    }
+}
 
 struct Rec {
     seen: Vec<Action>,
@@ -832,4 +839,78 @@ fn bracket_keys_resize_too() {
     a.on_key(key(KeyCode::Char('[')));
     a.on_key(key(KeyCode::Char('[')));
     assert_eq!(a.split, 50);
+}
+
+#[test]
+fn a_running_action_is_named_everywhere_and_holds_back_the_next() {
+    for (mode, w, h) in [
+        (ModeArg::Standard, 100, 30),
+        (ModeArg::Side, 40, 40),
+        (ModeArg::Bottom, 120, 12),
+    ] {
+        let mut a = app(mode);
+        a.pending = Some(Action::Start { id: "3.1.2".into() });
+        assert!(a.take_action().is_some());
+        assert!(a.set_waiting(Some(0)) && !a.set_waiting(Some(0)));
+        let (_, text) = render(&mut a, w, h);
+        assert!(text.contains("start 3.1.2 · waiting 0s"), "{text}");
+        a.on_key(key(KeyCode::Char('d')));
+        assert!(a.dialog.is_none() && a.toast.as_ref().is_some_and(|t| t.1));
+        a.action_done(Ok("started".into()));
+        assert!(a.want_refresh && a.set_waiting(None));
+        a.on_key(key(KeyCode::Char('d')));
+        assert!(a.dialog.is_some());
+    }
+}
+
+#[test]
+fn quitting_with_an_action_unanswered_takes_a_second_q() {
+    let mut a = app(ModeArg::Standard);
+    a.pending = Some(Action::Start { id: "3.1.2".into() });
+    a.take_action();
+    a.on_key(key(KeyCode::Char('q')));
+    assert!(!a.quit);
+    assert!(a
+        .toast
+        .as_ref()
+        .is_some_and(|t| t.0.contains("start 3.1.2")));
+    a.on_key(key(KeyCode::Char('q')));
+    assert!(a.quit);
+    // Nothing running, however slow the refresh: q quits at once.
+    let mut b = app(ModeArg::Standard);
+    b.set_waiting(Some(40));
+    b.on_key(key(KeyCode::Char('q')));
+    assert!(b.quit);
+}
+
+#[test]
+fn only_a_slow_refresh_is_mentioned() {
+    let mut a = app(ModeArg::Standard);
+    assert!(!a.set_waiting(Some(1)));
+    assert!(a.set_waiting(Some(7)));
+    assert!(render(&mut a, 100, 30).1.contains("refreshing · 7s"));
+    // Offline already says so, and says how old the data is.
+    a.conn = tidetable_tui::refresh::Conn::Offline { retry_in: 0 };
+    a.set_waiting(Some(8));
+    let text = render(&mut a, 100, 30).1;
+    assert!(text.contains("offline · retrying") && !text.contains("refreshing"));
+}
+
+#[test]
+fn a_rejected_task_comes_back_unticked() {
+    let mut a = app(ModeArg::Standard);
+    a.tab = Tab::Review;
+    for _ in 0..2 {
+        a.on_key(key(KeyCode::Char('j')));
+        a.on_key(key(KeyCode::Char(' ')));
+    }
+    assert!(render(&mut a, 100, 30).1.contains("ready to clear"));
+    a.set_snapshot(snap());
+    assert!(render(&mut a, 100, 30).1.contains("ready to clear"));
+    let mut rejected = snap();
+    rejected.look_queue.remove(0);
+    a.set_snapshot(rejected);
+    a.set_snapshot(snap());
+    let text = render(&mut a, 100, 30).1;
+    assert!(text.contains("[ ] colours look right") && !text.contains("ready to clear"));
 }

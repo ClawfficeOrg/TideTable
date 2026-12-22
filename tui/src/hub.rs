@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::source::{build_snapshot, changelog_of, ids_of, Action, Snapshot, Source, SourceError};
+use crate::source::{
+    build_snapshot, changelog_of, deferred_at_of, ids_of, Action, Snapshot, Source, SourceError,
+};
 
 /// One round trip to the hub. A trait so tests serve fixtures without a socket.
 pub trait Http {
@@ -284,6 +286,7 @@ impl<H: Http> Source for HubSource<H> {
         snap.todo_file = self.slug.clone();
         snap.disjoint = ids_of(disjoint.get("ready"));
         snap.changelog = changelog_of(&history);
+        snap.deferred_at = deferred_at_of(&history);
         Ok(snap)
     }
 

@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A slow hub or a stuck CLI no longer freezes the TUI.** Reads and actions run on their own thread, so keys, and `q`, always work. The footer shows an action or a slow refresh that is still waiting. Quitting before a confirmed action is answered takes a second `q`.
+- **Review ticks no longer outlive what they were for.** A task that was rejected and came back, or whose criteria were edited, was still shown as "all checked, ready to clear". A tick now lasts only while the task stays in the queue and its criterion reads the same. Ticks saved by an older version are dropped once.
 - **Reconnecting to the event stream no longer drops events.** An event's `id` was its row in a list re-sorted on every poll, so an event from another project in the same second could be skipped or sent twice, and an id meant something else under another `?slugs=`. The id is now the position in each project's log, like `a:120,b:0`; treat it as opaque. A numeric id from an older hub replays from the start. Each connection now reads only new events, not every log once a second.
 - **Registering a project no longer breaks requests.** The registry was emptied and rewritten while requests read it, and a crash there left every request failing. The new content is now kept in `registry.json.pending` until the registry is complete, and readers use it if they find the registry torn.
 - **Reading a todo file while another process saves it no longer fails on Windows.** Windows can refuse to open a file in the moment it is replaced; the read is now retried for up to 0.2 s.

@@ -2,10 +2,10 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1–M13, M15 and M16 are fixed, each
+**Status (2026-12-22):** H1, H2, H3, M1–M17 are fixed, each
 marked below with its helper and test. The two AGENTS.md notes under Check results are
-fixed too. Every item in the suggested order is done; the remaining Medium and Low items
-are open.
+fixed too. Every item in the suggested order is done; only the Low items are
+open.
 
 ## Scope and method
 
@@ -240,6 +240,8 @@ known to be gone. Tests `test_a_second_run_is_refused_unless_the_first_is_known_
 ### Medium — TUI
 
 **M14. All network and subprocess work runs on the UI thread.**
+*Fixed 2026-12-22: `tui/src/worker.rs` runs the source on its own thread and the loop only polls
+for answers. A stuck CLI still has no timeout, but the footer counts the wait and `q` works.*
 `tui/src/main.rs:300-341`; `hub.rs:74-77`, `252-258`; `source.rs:253-257`
 - A refresh is five sequential GETs (5 s connect, 10 s read each) or five `tidetable`
   subprocesses with no timeout. A slow hub freezes input, including `q`, for up to ~50 s; a
@@ -261,7 +263,9 @@ Test `read_only_shows_saved_ticks_but_never_writes`.* `tui/src/main.rs:234`; `ap
 - `main` always uses `Ticks::load`, and `toggle_tick` has no `read_only` guard, although
   `Ticks::memory()` is documented as the read-only path.
 
-**M17. Review ticks are never cleared.** `tui/src/review.rs:54-64`
+**M17. Review ticks are never cleared.** *Fixed 2026-12-22: `Ticks::sync` keeps a tick only while
+its task stays queued, in the same round (last `look_defer` time), with the same criterion text.*
+`tui/src/review.rs:54-64`
 - Ticks are keyed by project, task id and criterion index. A rejected or reopened task
   comes back fully ticked and labelled "all checked, ready to clear"; so does one whose
   criteria were edited.

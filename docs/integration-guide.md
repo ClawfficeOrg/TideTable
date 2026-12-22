@@ -362,7 +362,8 @@ refresh, `q` quit. Actions (confirm dialog, `Enter` runs, `Esc` cancels; the CLI
 refusal text appears as a toast): on Upcoming `s` start; on Now `d` done (optional changelog) and `l` defer to a
 human look (with a note); on Review `c` clear and `x` reject. `--read-only` removes the
 action keys and their hints, and ticks last only for the session. The mouse selects rows and tabs and scrolls. Ticks are your
-notes only; `c` is what clears an item.
+notes only; `c` is what clears an item. A tick goes away when its task leaves the queue or
+its criterion is reworded. If an action has no answer yet, `q` says so and a second `q` quits.
 
 **Hub.** `tidetable-tui --server URL SLUG` (or `$TIDETABLE_SERVER` and `$TIDETABLE_TOKEN`;
 prefer the environment, since `--token` shows in process listings; `--local` ignores an

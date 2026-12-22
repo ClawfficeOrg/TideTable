@@ -12,6 +12,7 @@ pub mod slug;
 pub mod source;
 pub mod theme;
 pub mod ui;
+pub mod worker;
 
 pub use source::{
     build_snapshot, parse_utc, phase_of, resolve_todo, Action, Blocked, CliRunner, Detail,

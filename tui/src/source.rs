@@ -110,6 +110,8 @@ pub struct Snapshot {
     pub disjoint: HashSet<String>,
     /// Last `done` changelog line per task, from the append-only event log.
     pub changelog: HashMap<String, String>,
+    /// Last `look_defer` time per task, from the same log: which trip through the queue this is.
+    pub deferred_at: HashMap<String, String>,
 }
 
 #[derive(Debug)]
@@ -366,6 +368,7 @@ impl<R: Runner> Source for LocalSource<R> {
         let mut snap = build_snapshot(&todo, &list, &ready, &look)?;
         snap.disjoint = ids_of(disjoint.get("ready"));
         snap.changelog = changelog_of(&history);
+        snap.deferred_at = deferred_at_of(&history);
         Ok(snap)
     }
 }
@@ -390,6 +393,15 @@ pub(crate) fn ids_of(v: Option<&Value>) -> HashSet<String> {
 }
 
 pub(crate) fn changelog_of(history: &Value) -> HashMap<String, String> {
+    last_field(history, "done", "changelog")
+}
+
+pub(crate) fn deferred_at_of(history: &Value) -> HashMap<String, String> {
+    last_field(history, "look_defer", "at")
+}
+
+/// Task id -> `field` of its last `event`, skipping events where the field is empty.
+fn last_field(history: &Value, event: &str, field: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for e in history
         .get("events")
@@ -397,9 +409,9 @@ pub(crate) fn changelog_of(history: &Value) -> HashMap<String, String> {
         .into_iter()
         .flatten()
     {
-        if e.get("event").and_then(Value::as_str) == Some("done") {
+        if e.get("event").and_then(Value::as_str) == Some(event) {
             if let Some(c) = e
-                .get("changelog")
+                .get(field)
                 .and_then(Value::as_str)
                 .filter(|c| !c.is_empty())
             {
