@@ -56,9 +56,9 @@ and is never defaulted.
 | `list <file>` | Status overview per phase, with a summary |
 | `parallel <file>` | Parallel groups, marking which members are runnable now |
 | `deps <file> <id>` | What a task waits on and what it unblocks |
-| `add <file> --phase <id> --title <t>` | Append a task. Accepts `--goal`, `--prereq` (repeatable), `--complexity`, `--agent`, `--parallel-group`, `--touches`, `--success` |
-| `edit <file> <id> [flags]` | Change a task's plan fields (`--title`, `--goal`, `--prereq`, `--complexity`, `--agent`, `--parallel-group`, `--touches`, `--success`, `--tests`) and clear lists with `--clear-touches`/`--clear-success`/`--clear-prereq`/`--clear-tests`/`--clear-parallel-group`. Never touches status or claims; a dangling or cyclic prerequisite is refused. Also `POST /api/<slug>/edit` |
-| `add-phase <file> --phase <id> --title <t>` | Insert a phase (`--goal`, `--prereq` repeatable phase IDs, `--after`/`--before` anchor; also `POST /api/<slug>/add-phase`) |
+| `add <file> --phase <id> --title <t>` | Append a task. Accepts `--goal`, `--prereq` (repeatable), `--complexity`, `--agent`, `--parallel-group`, `--touches`, `--success`, and the [schedule fields](#dates-and-estimates) `--planned-start`, `--estimate`, `--due` |
+| `edit <file> <id> [flags]` | Change a task's plan fields (`--title`, `--goal`, `--prereq`, `--complexity`, `--agent`, `--parallel-group`, `--touches`, `--success`, `--tests`, `--planned-start`, `--estimate`, `--due`) and clear them with `--clear-touches`/`--clear-success`/`--clear-prereq`/`--clear-tests`/`--clear-parallel-group`/`--clear-planned-start`/`--clear-estimate`/`--clear-due`. Never touches status or claims; a dangling or cyclic prerequisite is refused. Also `POST /api/<slug>/edit` |
+| `add-phase <file> --phase <id> --title <t>` | Insert a phase (`--goal`, `--prereq` repeatable phase IDs, `--after`/`--before` anchor, `--planned-start`, `--due`; also `POST /api/<slug>/add-phase`) |
 | `release <file> [phase]` | The tag a completed phase ships as. Prints it by default; `--tag` actually creates it |
 | `history <file>` | Replay the append-only event log. `--task <id>` filters, `--limit N` tails |
 | `conflicts <slug>` | Writes the hub refused because the task had changed since the caller decided. Read-only; use with `--server` |
@@ -276,6 +276,22 @@ A phase is complete when none of its tasks will be worked on again — every tas
 
 Nothing above involves `parallel_group`: it is a label for humans, not an input
 to scheduling. Ordering is `prerequisites`; fan-out safety is `touches`.
+
+### Dates and estimates
+
+A task may carry `planned_start`, `estimate_minutes` and `due`; a phase may carry
+`planned_start` and `due`. All are optional:
+
+```json
+{ "id": "7.1.1", "title": "Add logging", "status": "pending",
+  "planned_start": "2026-12-28", "estimate_minutes": 90, "due": "2026-12-30T17:00:00Z" }
+```
+
+The two dates are a day (`2026-12-30`) or a time with a zone. On the command line
+a time without a zone is your local time, and an estimate reads `90m`, `2h` or
+`1h30m`. They tell people and charts about the plan and are not an input to
+scheduling: a task can start before its `planned_start`, and one past its `due`
+is still ready. `list --json` and `ready --json` report them when set.
 
 Writes take a `<file>.lock` and land atomically, so parallel agents cannot
 silently overwrite each other. The lock records the pid and host that took it,

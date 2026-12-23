@@ -74,6 +74,7 @@ Each task has:
 - **`prerequisites`**: Task IDs that must be `done` (or `needs_human_look`) before this can start. THIS IS THE KEY FEATURE.
 - **`touches`**: File paths this task owns. `ready --disjoint` uses them to emit a set that is safe to dispatch together — two tasks whose paths overlap are never handed out at once.
 - **`parallel_group`**: A label for related work. Purely descriptive: it does not schedule, gate, or order anything. Use `prerequisites` for real ordering.
+- **`planned_start`** / **`estimate_minutes`** / **`due`**: Optional dates and duration, for people and charts. Dates are `2026-12-30` or `2026-12-30T17:00:00Z`; the estimate is whole minutes. They never gate or order anything. A phase takes `planned_start` and `due` too. Set them only when the user gave a date or an estimate; do not invent them.
 - **`complexity`**: `Low` / `Medium` / `High` / `Very High`. With no `agent`, this picks the tier (Low→basic, Medium→mid, High→pro, Very High→flagship, unless a tier's `complexity_range` says otherwise).
 - **`agent`**: Which agent tier handles this: `basic_dev_agent`, `mid_dev_agent`, `pro_dev_agent`, `flagship`. Optional — derived from `complexity` when absent. The tier resolves to a concrete provider and model — run `tidetable agents show` to see the mapping, and read `provider`/`model` off `ready --json` to dispatch.
 - **`claimed_by`** / **`claimed_at`** / **`lease_expires_at`**: Written by `start`, cleared on any non-`in_progress` status. Do not hand-edit; use `start` and `reset`.
@@ -132,6 +133,7 @@ tidetable ready docs/todo-v7.json --disjoint --json
 5. List any `prerequisites` (other task IDs that must complete first)
 6. Assign to a `parallel_group` if it can run concurrently with others
 7. Set `complexity` and `agent` tier
+8. If the user gave a date or a duration, set `planned_start`, `estimate_minutes` or `due` (`add --planned-start`, `--estimate`, `--due`)
 
 ### Adding a New Phase
 

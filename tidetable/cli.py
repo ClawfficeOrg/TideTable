@@ -188,6 +188,100 @@ def parse_ts(value: object) -> datetime | None:
         return None
 
 
+#: Schedule fields. They describe the plan to people and charts, and schedule nothing:
+#: `prerequisites` stays the one thing that decides what can run.
+SCHEDULE_FIELDS = ("planned_start", "estimate_minutes", "due")
+WHEN_FIELDS = ("planned_start", "due")
+_WHEN_RE = re.compile(
+    r"\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d([.]\d+)?)?(Z|[+-]\d\d:\d\d))?", re.ASCII)
+_ESTIMATE_RE = re.compile(r"(?:(\d+(?:[.]\d+)?)h)?(?:(\d+)m?)?", re.ASCII)
+
+
+def is_when(value: object) -> bool:
+    """True for a date or a zoned timestamp that names a real instant."""
+    return (isinstance(value, str) and _WHEN_RE.fullmatch(value) is not None
+            and parse_ts(value) is not None)
+
+
+def parse_when(text: str) -> str:
+    """`--due`/`--planned-start`: a date as written, or a time stored as UTC.
+
+    A time without a zone is the caller's local time. That is why this runs while
+    parsing arguments, not in the hub, whose clock may be in another zone.
+    """
+    text = text.strip()
+    if is_when(text) and "T" not in text:
+        return text
+    try:
+        if len(text) <= 10:
+            raise ValueError
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError, OSError):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a date (2026-12-30) or a time (2026-12-30T14:00)") from None
+
+
+def parse_estimate(text: str) -> int:
+    """`--estimate`: `90`, `90m`, `2h`, `1.5h` or `1h30m`, as whole minutes."""
+    match = _ESTIMATE_RE.fullmatch(text.strip().lower().replace(" ", ""))
+    minutes = 0
+    if match:
+        minutes = round(float(match[1] or 0) * 60) + int(match[2] or 0)
+    if minutes < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a duration (90m, 2h, 1h30m)")
+    return minutes
+
+
+#: The flags that set the schedule fields, shared by `add`, `edit` and `add-phase`.
+SCHEDULE_FLAGS = (
+    ("--planned-start", {"dest": "planned_start", "type": parse_when, "metavar": "WHEN",
+                         "help": "When work should begin: 2026-12-28, or 2026-12-28T09:00 local time"}),
+    ("--estimate", {"dest": "estimate_minutes", "type": parse_estimate, "metavar": "TIME",
+                    "help": "Expected duration: 90m, 2h, 1h30m"}),
+    ("--due", {"dest": "due", "type": parse_when, "metavar": "WHEN",
+               "help": "When it should be done: 2026-12-30, or 2026-12-30T17:00 local time"}),
+)
+
+
+def schedule_errors(item: dict) -> list[str]:
+    """What is wrong with the schedule fields a task or phase carries."""
+    errors = [f"{key} {item[key]!r} is not a date or a zoned timestamp"
+              for key in WHEN_FIELDS if key in item and not is_when(item[key])]
+    estimate = item.get("estimate_minutes", 1)
+    if isinstance(estimate, bool) or not isinstance(estimate, int) or estimate < 1:
+        errors.append(f"estimate_minutes {estimate!r} is not a positive whole number")
+    return errors
+
+
+def due_before_start(item: dict) -> bool:
+    start, due = item.get("planned_start"), item.get("due")
+    if not (is_when(start) and is_when(due)):
+        return False
+    if "T" in start and "T" in due:
+        return parse_ts(due) < parse_ts(start)
+    # A bare date is a whole day, so only the days can be compared.
+    return due[:10] < start[:10]
+
+
+def schedule_of(item: dict) -> dict:
+    """The schedule fields a task or phase carries, for --json output."""
+    return {key: item[key] for key in SCHEDULE_FIELDS if key in item}
+
+
+def schedule_text(item: dict) -> str:
+    """The schedule fields as one line: `starts 2026-12-28 · 1h 30m · due 2026-12-30`."""
+    parts = []
+    if item.get("planned_start"):
+        parts.append(f"starts {item['planned_start']}")
+    if item.get("estimate_minutes"):
+        hours, minutes = divmod(item["estimate_minutes"], 60)
+        parts.append(" ".join(([f"{hours}h"] if hours else []) + ([f"{minutes}m"] if minutes else [])))
+    if item.get("due"):
+        parts.append(f"due {item['due']}")
+    return " · ".join(parts)
+
+
 def lease_expired(task: dict, now: datetime | None = None) -> bool:
     """True when a claim has run out — including a claim with no expiry recorded.
 
@@ -535,6 +629,14 @@ def semantic_errors(data: dict) -> tuple[list[str], list[str]]:
             warnings.append(f"phase {phase.get('id')} release.version {version!r} is not a valid "
                             "git tag name, so `release` will refuse it")
 
+    named = [(f"phase {p.get('id')}", p) for p in phases]
+    named += [(f"task {tid}", task) for tid, task in tasks_by_id.items()]
+    for name, item in named:
+        errors.extend(f"{name} {problem}" for problem in schedule_errors(item))
+        if due_before_start(item):
+            warnings.append(f"{name} is due {item['due']}, before its planned_start "
+                            f"{item['planned_start']}")
+
     for tid, task in tasks_by_id.items():
         for dep in task.get("prerequisites", []):
             if dep not in tasks_by_id:
@@ -811,6 +913,7 @@ def add_task(data: dict, phase_id: str, title: str, **fields) -> dict | None:
         }
         if fields.get("parallel_group"):
             task["parallel_group"] = fields["parallel_group"]
+        task.update({k: fields[k] for k in SCHEDULE_FIELDS if fields.get(k)})
         phase.setdefault("tasks", []).append(task)
         return task
     return None
@@ -819,7 +922,7 @@ PHASE_ID_RE = re.compile(r"^[0-9]+\.[0-9]+$")
 
 #: Fields `edit_task` accepts. Status is deliberately absent: use `status`/`start`/`done`.
 EDITABLE_TASK_FIELDS = ("title", "goal", "touches", "success", "prerequisites",
-                        "complexity", "agent", "tests", "parallel_group")
+                        "complexity", "agent", "tests", "parallel_group", *SCHEDULE_FIELDS)
 LIST_TASK_FIELDS = ("touches", "success", "prerequisites")
 
 
@@ -867,6 +970,7 @@ def add_phase(data: dict, phase_id: str, title: str, **fields) -> dict | None:
     prereqs = list(fields.get("prerequisites") or [])
     if prereqs:
         phase["prerequisites"] = prereqs
+    phase.update({k: fields[k] for k in WHEN_FIELDS if fields.get(k)})
     anchor = fields.get("after") or fields.get("before")
     if anchor:
         index = next((i for i, p in enumerate(phases) if p.get("id") == anchor), None)
@@ -890,7 +994,7 @@ def task_summary(task: dict, tiers: dict[str, dict] | None = None) -> dict:
     dispatch straight from this output.
     """
     keys = ("id", "title", "status", "goal", "touches", "success", "tests",
-            "prerequisites", "parallel_group", "complexity", "agent")
+            "prerequisites", "parallel_group", *SCHEDULE_FIELDS, "complexity", "agent")
     summary = {k: task[k] for k in keys if k in task}
     summary.update(claim_summary(task))
     if tiers is not None:
@@ -908,6 +1012,8 @@ def print_task(task: dict, header: str, tiers: dict[str, dict] | None = None) ->
             print(f"Model: {resolved.get('provider', '?')} / {resolved['model']}")
     if task.get("parallel_group"):
         print(f"Parallel group: {task['parallel_group']}")
+    if schedule_text(task):
+        print(f"Schedule: {schedule_text(task)}")
     if task.get("touches"):
         print("\nOwned paths:")
         for p in task["touches"]:
@@ -938,7 +1044,8 @@ def list_tasks(data: dict) -> None:
         print("─" * 50)
         for task in phase.get("tasks", []):
             icon = STATUS_ICONS.get(task.get("status"), "?")
-            print(f"  [{icon}] {task['id']} — {task.get('title', '')}")
+            due = f" [due {task['due']}]" if task.get("due") else ""
+            print(f"  [{icon}] {task['id']} — {task.get('title', '')}{due}")
 
     tasks = all_tasks(data)
     print("\nSummary:")
@@ -955,8 +1062,10 @@ def list_payload(data: dict) -> dict:
                 "id": p["id"],
                 "title": p.get("title", ""),
                 "complete": phase_is_complete(p),
+                **schedule_of(p),
                 "tasks": [
-                    {"id": t["id"], "title": t.get("title", ""), "status": t.get("status")}
+                    {"id": t["id"], "title": t.get("title", ""), "status": t.get("status"),
+                     **schedule_of(t)}
                     for t in p.get("tasks", [])
                 ],
             }
@@ -1064,6 +1173,8 @@ def to_markdown(data: dict) -> str:
             lines += ["", phase["goal"]]
         if phase.get("prerequisites"):
             lines += ["", f"Requires phases: {', '.join(phase['prerequisites'])}"]
+        if schedule_text(phase):
+            lines += ["", f"Schedule: {schedule_text(phase)}"]
         release = phase.get("release")
         if isinstance(release, dict) and release.get("version"):
             lines += ["", f"Ships as **{release['version']}**"]
@@ -1076,6 +1187,8 @@ def to_markdown(data: dict) -> str:
                 lines.append(f"  - Goal: {task['goal']}")
             if task.get("prerequisites"):
                 lines.append(f"  - Requires: {', '.join(task['prerequisites'])}")
+            if schedule_text(task):
+                lines.append(f"  - Schedule: {schedule_text(task)}")
             if task.get("touches"):
                 lines.append(f"  - Touches: {', '.join(task['touches'])}")
             for criterion in task.get("success", []):
@@ -1692,6 +1805,9 @@ def cmd_add(args) -> int:
             parallel_group=args.parallel_group,
             touches=args.touches,
             success=args.success,
+            planned_start=args.planned_start,
+            estimate_minutes=args.estimate_minutes,
+            due=args.due,
             tiers=tiers,
         )
         if task is None:
@@ -1708,7 +1824,8 @@ def cmd_add(args) -> int:
 
 def cmd_edit(args) -> int:
     updates: dict = {}
-    for key in ("title", "goal", "tests", "complexity", "agent", "parallel_group"):
+    for key in ("title", "goal", "tests", "complexity", "agent", "parallel_group",
+                *SCHEDULE_FIELDS):
         value = getattr(args, key)
         if value is not None:
             updates[key] = value
@@ -1726,6 +1843,9 @@ def cmd_edit(args) -> int:
         updates["tests"] = None
     if args.clear_parallel_group:
         updates["parallel_group"] = None
+    for key in SCHEDULE_FIELDS:
+        if getattr(args, f"clear_{key}"):
+            updates[key] = None
     if not updates:
         print("Error: nothing to edit; pass at least one field")
         return 1
@@ -1793,6 +1913,8 @@ def cmd_add_phase(args) -> int:
             prerequisites=args.prereq,
             after=args.after,
             before=args.before,
+            planned_start=args.planned_start,
+            due=args.due,
         )
         if phase is None:
             print(f"Error: phase {args.phase} already exists")
@@ -2133,6 +2255,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--touches", action="append", metavar="PATH", help="Owned path (repeatable)")
     p.add_argument("--success", action="append", metavar="CRITERION",
                    help="Success criterion (repeatable)")
+    for flag, options in SCHEDULE_FLAGS:
+        p.add_argument(flag, **options)
     p.set_defaults(func=cmd_add)
 
     p = add_base(add_owner(add_command("edit", "Change a task's plan fields", task_id=True)))
@@ -2159,6 +2283,11 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--parallel-group", dest="parallel_group", help="Parallel group name")
     group.add_argument("--clear-parallel-group", action="store_true",
                        help="Remove the parallel group label")
+    for flag, options in SCHEDULE_FLAGS:
+        group = p.add_mutually_exclusive_group()
+        group.add_argument(flag, **options)
+        group.add_argument(f"--clear-{flag[2:]}", dest=f"clear_{options['dest']}",
+                           action="store_true", help=f"Remove what {flag} set")
     p.set_defaults(func=cmd_edit)
 
     p = add_command("add-phase", "Insert a new phase")
@@ -2169,6 +2298,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Prerequisite phase ID (repeatable)")
     p.add_argument("--after", metavar="PHASE_ID", help="Insert after this phase")
     p.add_argument("--before", metavar="PHASE_ID", help="Insert before this phase")
+    for flag, options in SCHEDULE_FLAGS:
+        if options["dest"] in WHEN_FIELDS:
+            p.add_argument(flag, **options)
     p.set_defaults(func=cmd_add_phase)
 
     p = add_command("release", "Show — or cut — the tag a completed phase ships as",

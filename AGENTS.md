@@ -120,6 +120,10 @@ no code ever did. There is exactly one way to block a task — `prerequisites` �
 and exactly one way to decide what runs together — `touches` overlap. Do not add
 a second gate to `blockers_for`.
 
+**`planned_start`, `estimate_minutes` and `due` schedule nothing either.** They are for
+people and charts. `parse_when` turns a local time into UTC on the calling machine, so
+the hub only accepts a date or a zoned timestamp.
+
 **A claim is enforced, not advisory.** `start` writes `claimed_by`,
 `claimed_at`, and `lease_expires_at`; anything that leaves `in_progress` clears
 all three (`set_status` does it, so do not bypass it). `find_next` may only

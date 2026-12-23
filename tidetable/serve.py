@@ -707,6 +707,15 @@ def _opt_str(body: Mapping[str, object], *names: str, choices: tuple[str, ...] =
     return None
 
 
+def _schedule(body: Mapping[str, object], keys: tuple[str, ...] = cli.SCHEDULE_FIELDS) -> dict:
+    """The schedule fields in a body, checked. A null stays, so `edit` can clear with it."""
+    fields = {key: body[key] for key in keys if key in body}
+    problems = cli.schedule_errors({k: v for k, v in fields.items() if v is not None})
+    if problems:
+        raise BadRequest("; ".join(problems))
+    return fields
+
+
 _COMPLEXITIES = ("Low", "Medium", "High", "Very High")
 _AGENT_TIERS = ("basic_dev_agent", "mid_dev_agent", "pro_dev_agent", "flagship")
 
@@ -1024,6 +1033,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
         goal = _opt_str(data_in, "goal")
         complexity = _opt_str(data_in, "complexity", choices=_COMPLEXITIES)
         parallel_group = _opt_str(data_in, "parallel_group", "parallelGroup")
+        schedule = _schedule(data_in)
         tier_name = _opt_str(data_in, "tier", "agent_tier", "agentTier", choices=_AGENT_TIERS)
         with _WRITE_LOCK:
             with FileLock(todo_path):
@@ -1050,6 +1060,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                     touches=touches,
                     success=success,
                     tiers=tiers,
+                    **schedule,
                 )
                 if task is None:
                     return 404, {"error": f"phase {phase_id} not found"}
@@ -1087,6 +1098,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
         before = str(before).strip() if before else None
         if after and before:
             return 400, {"error": "--after and --before are mutually exclusive"}
+        schedule = _schedule(data_in, cli.WHEN_FIELDS)
         with _WRITE_LOCK:
             with FileLock(todo_path):
                 data = cli.load_todo(todo_path)
@@ -1107,6 +1119,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                     prerequisites=prereqs,
                     after=after,
                     before=before,
+                    **schedule,
                 )
                 if phase is None:
                     return 409, {"error": f"phase {phase_id} already exists"}
@@ -1213,6 +1226,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
         if "parallel_group" in data_in or "parallelGroup" in data_in:
             updates["parallel_group"] = data_in.get(
                 "parallel_group", data_in.get("parallelGroup"))
+        updates.update(_schedule(data_in))
         for key, aliases in (("touches", ("touches",)),
                              ("success", ("success",)),
                              ("prerequisites", ("prerequisites", "prereq"))):

@@ -522,7 +522,8 @@ tidetable add my-todo.json --phase 7.1 \
   --complexity High --agent pro_dev_agent \
   --parallel-group observability \
   --touches src/log.rs \
-  --success "Logs include level and timestamp"
+  --success "Logs include level and timestamp" \
+  --planned-start 2026-12-28 --estimate 1h30m --due 2026-12-30T17:00
 ```
 
 The new ID is the phase's highest sequence number plus one. Unknown
@@ -541,7 +542,8 @@ tidetable edit my-todo.json 7.1.1 --clear-parallel-group
 Only the fields named on the command line change; status and claims are never
 touched, and `updated_at` moves. List flags (`--prereq`, `--touches`,
 `--success`) replace the whole list, and `--clear-touches`, `--clear-success`,
-`--clear-prereq`, `--clear-tests`, `--clear-parallel-group` empty or remove one.
+`--clear-prereq`, `--clear-tests`, `--clear-parallel-group`, `--clear-planned-start`,
+`--clear-estimate`, `--clear-due` empty or remove one.
 A dangling prerequisite, a self-prerequisite or a cycle is refused and nothing
 is written. The edit is recorded as one `edit` event carrying the changed field
 names. Over HTTP: `POST /api/<slug>/edit` with `task` plus the same field names;

@@ -73,6 +73,16 @@
           "items": { "type": "string" },
           "description": "Phase IDs that must complete before this phase starts"
         },
+        "planned_start": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$",
+          "description": "When this phase is meant to begin. A date (2026-12-30) or a timestamp with a zone (2026-12-30T17:00:00Z). Information for people and charts: it never gates or orders work."
+        },
+        "due": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$",
+          "description": "When this phase should be complete. A date (2026-12-30) or a timestamp with a zone (2026-12-30T17:00:00Z). Information for people and charts: it never gates or orders work."
+        },
         "release": {
           "type": "object",
           "description": "Release configuration. Only the FINAL phase of a milestone should have this. Intermediate phases are just planning groups.",
@@ -137,6 +147,21 @@
         "parallel_group": {
           "type": "string",
           "description": "A label for related work that is expected to run concurrently. Purely an annotation: scheduling is decided by `prerequisites` and by `touches` overlap, never by group membership. Express real ordering as a prerequisite."
+        },
+        "planned_start": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$",
+          "description": "When work on this task is meant to begin. A date (2026-12-30) or a timestamp with a zone (2026-12-30T17:00:00Z). Information for people and charts: it never gates or orders work."
+        },
+        "estimate_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How long this task is expected to take, in minutes. Information for people and charts: it never gates or orders work."
+        },
+        "due": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$",
+          "description": "When this task should be done. A date (2026-12-30) or a timestamp with a zone (2026-12-30T17:00:00Z). Information for people and charts: it never gates or orders work."
         },
         "complexity": {
           "type": "string",

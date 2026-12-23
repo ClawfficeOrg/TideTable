@@ -151,6 +151,9 @@ export interface ReadyTask {
   tests?: string;
   prerequisites?: string[];
   parallel_group?: string;
+  planned_start?: string;
+  estimate_minutes?: number;
+  due?: string;
   complexity?: string;
   agent?: string;
   claimed_by?: string;

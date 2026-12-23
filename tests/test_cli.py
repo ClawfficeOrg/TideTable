@@ -441,6 +441,70 @@ class EditTest(unittest.TestCase):
             self.assertEqual(edit["fields"], ["goal"])
 
 
+class ScheduleFieldsTest(unittest.TestCase):
+    """`planned_start`, `estimate_minutes` and `due`: stored and shown, never a gate."""
+
+    def test_add_edit_and_clear(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
+            code, out = run("add", path, "--phase", "1.0", "--title", "New",
+                            "--planned-start", "2026-12-28", "--estimate", "1h30m",
+                            "--due", "2026-12-30T17:00:00+02:00")
+            self.assertEqual(code, 0, out)
+            new = json.loads(Path(path).read_text(encoding="utf-8"))["phases"][0]["tasks"][1]
+            self.assertEqual(
+                (new["planned_start"], new["estimate_minutes"], new["due"]),
+                ("2026-12-28", 90, "2026-12-30T15:00:00Z"))
+            self.assertEqual(run("validate", path)[0], 0)
+
+            self.assertEqual(run("edit", path, "1.0.2", "--estimate", "2h", "--clear-due")[0], 0)
+            edited = json.loads(Path(path).read_text(encoding="utf-8"))["phases"][0]["tasks"][1]
+            self.assertEqual(edited["estimate_minutes"], 120)
+            self.assertNotIn("due", edited)
+            self.assertEqual(edited["planned_start"], "2026-12-28")
+
+    def test_a_time_without_a_zone_is_local(self):
+        from datetime import datetime, timezone
+        local = datetime(2026, 12, 30, 14, 0).astimezone(timezone.utc)
+        self.assertEqual(cli.parse_when("2026-12-30T14:00"), local.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        self.assertEqual(cli.parse_when("2026-12-30"), "2026-12-30")
+
+    def test_bad_values_are_refused(self):
+        import argparse
+        for text in ("2026-02-30", "tomorrow", "", "2026-12-30T25:00", "20261230"):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=text):
+                cli.parse_when(text)
+        for text in ("0", "", "soon", "-5m", "2d"):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=text):
+                cli.parse_estimate(text)
+        for text, minutes in (("90", 90), ("90m", 90), ("2h", 120), ("1.5h", 90), ("1h 5m", 65)):
+            self.assertEqual(cli.parse_estimate(text), minutes)
+
+    def test_validate_checks_hand_written_values(self):
+        for bad in ({"due": "2026-02-30"}, {"due": "2026-12-30T10:00:00"},
+                    {"estimate_minutes": 0}, {"estimate_minutes": True}):
+            errors, _ = cli.semantic_errors(todo(phase("1.0", task("1.0.1", **bad))))
+            self.assertEqual(len(errors), 1, bad)
+        late = task("1.0.1", planned_start="2026-12-30", due="2026-12-29")
+        errors, warnings = cli.semantic_errors(todo(phase("1.0", late)))
+        self.assertEqual(errors, [])
+        self.assertIn("before its planned_start", warnings[0])
+
+    def test_they_never_gate_a_task_and_json_reports_them(self):
+        future = task("1.0.1", planned_start="2999-01-01", due="2000-01-01", estimate_minutes=5)
+        with TempTodo(todo(phase("1.0", future, task("1.0.2")))) as path:
+            code, _ = run("add-phase", path, "--phase", "1.1", "--title", "Next",
+                          "--due", "2027-01-31")
+            self.assertEqual(code, 0)
+            ready = json.loads(run("ready", path, "--json")[1])["ready"]
+            self.assertEqual([t["id"] for t in ready], ["1.0.1", "1.0.2"])
+            self.assertEqual(ready[0]["estimate_minutes"], 5)
+            phases = json.loads(run("list", path, "--json")[1])["phases"]
+            self.assertEqual(phases[0]["tasks"][0]["due"], "2000-01-01")
+            self.assertEqual(phases[0]["tasks"][1],
+                             {"id": "1.0.2", "title": ready[1]["title"], "status": "pending"})
+            self.assertEqual(phases[1]["due"], "2027-01-31")
+
+
 class AddPhaseTest(unittest.TestCase):
     def test_add_phase_appends_by_default(self):
         with TempTodo(todo(phase("1.0", task("1.0.1")))) as path:
@@ -2544,6 +2608,28 @@ class TestRemoteClient(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = cli.main(head + list(argv))
         return code, out.getvalue(), err.getvalue()
+
+    def test_schedule_fields_reach_the_hub(self):
+        code, out, err = self.run_cli("add", "demo", "--phase", "1.0", "--title", "Dated",
+                                      "--planned-start", "2026-12-28", "--estimate", "2h",
+                                      "--due", "2026-12-30")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("edit", "demo", "1.0.3", "--clear-due", "--estimate", "45m")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("add-phase", "demo", "--phase", "1.1", "--title", "P",
+                                      "--due", "2027-01-31")
+        self.assertEqual(code, 0, out + err)
+        data = json.loads(Path(self.todo_path).read_text(encoding="utf-8"))
+        added = data["phases"][0]["tasks"][2]
+        self.assertEqual((added["planned_start"], added["estimate_minutes"]), ("2026-12-28", 45))
+        self.assertNotIn("due", added)
+        self.assertEqual(data["phases"][1]["due"], "2027-01-31")
+
+        registry = str(Path(self.tmp.name) / "registry.json")
+        for bad in ({"due": "2026-12-30T10:00"}, {"estimate_minutes": "2h"}):
+            status, _ = serve.handle_post("/api/{slug}/edit", "demo",
+                                          {"task": "1.0.3", "owner": "a", **bad}, registry)
+            self.assertEqual(status, 400, bad)
 
     def test_ready_matches_local_json(self):
         code, out, _ = self.run_cli("ready", "demo", "--json")

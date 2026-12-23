@@ -171,18 +171,21 @@ def build_request(args) -> tuple[str, str, dict]:
         for key, value in (("goal", args.goal), ("complexity", args.complexity),
                            ("agent", args.agent), ("parallel_group", args.parallel_group),
                            ("prerequisites", args.prereq), ("touches", args.touches),
-                           ("success", args.success)):
+                           ("success", args.success), ("planned_start", args.planned_start),
+                           ("estimate_minutes", args.estimate_minutes), ("due", args.due)):
             if value:
                 body[key] = value
     elif cmd == "add-phase":
         body = {"phase": args.phase, "title": args.title, "owner": _owner(args)}
         for key, value in (("goal", args.goal), ("prerequisites", args.prereq),
-                           ("after", args.after), ("before", args.before)):
+                           ("after", args.after), ("before", args.before),
+                           ("planned_start", args.planned_start), ("due", args.due)):
             if value:
                 body[key] = value
     elif cmd == "edit":
         body = {"task": args.task_id, "owner": _owner(args), **extras}
-        for key in ("title", "goal", "tests", "complexity", "agent", "parallel_group"):
+        for key in ("title", "goal", "tests", "complexity", "agent", "parallel_group",
+                    "planned_start", "estimate_minutes", "due"):
             value = getattr(args, key)
             if value is not None:
                 body[key] = value
@@ -194,7 +197,10 @@ def build_request(args) -> tuple[str, str, dict]:
                           ("success", args.clear_success),
                           ("prerequisites", args.clear_prereq),
                           ("tests", args.clear_tests),
-                          ("parallel_group", args.clear_parallel_group)):
+                          ("parallel_group", args.clear_parallel_group),
+                          ("planned_start", args.clear_planned_start),
+                          ("estimate_minutes", args.clear_estimate_minutes),
+                          ("due", args.clear_due)):
             if flag:
                 body[key] = None
     elif cmd == "look-defer":
