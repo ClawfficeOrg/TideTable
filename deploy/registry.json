@@ -13,6 +13,13 @@
       "repo_url": "https://github.com/ClawfficeOrg/chiton",
       "todo_path": "projects/chiton/todo.json",
       "default_branch": "main"
+    },
+    {
+      "slug": "oarlock",
+      "name": "Oarlock",
+      "repo_url": "https://github.com/ClawfficeOrg/Oarlock",
+      "todo_path": "projects/oarlock/todo.json",
+      "default_branch": "main"
     }
   ]
 }
