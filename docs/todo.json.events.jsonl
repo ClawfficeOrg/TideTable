@@ -18,3 +18,9 @@
 {"at": "2026-12-18T15:50:04Z", "event": "add", "task": "6.0.7", "owner": "Morrissey5070Ti:64404", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
 {"at": "2026-12-18T15:50:05Z", "event": "add", "task": "6.0.8", "owner": "Morrissey5070Ti:3992", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
 {"at": "2026-12-18T15:50:05Z", "event": "add", "task": "6.0.9", "owner": "Morrissey5070Ti:48624", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-23T05:33:38Z", "event": "done", "task": "4.0.1", "owner": "michael", "from": "pending", "to": "done", "changelog": "Hub look-defer and look-clear routes, checked against the success criteria"}
+{"at": "2026-12-23T05:33:39Z", "event": "done", "task": "4.0.3", "owner": "michael", "from": "pending", "to": "done", "changelog": "TUI project slug resolution, checked against the success criteria"}
+{"at": "2026-12-23T05:45:18Z", "event": "done", "task": "4.0.2", "owner": "michael", "from": "pending", "to": "done", "changelog": "TUI defer, clear and reject over the hub, checked against the success criteria"}
+{"at": "2026-12-23T05:45:19Z", "event": "done", "task": "4.0.4", "owner": "michael", "from": "pending", "to": "done", "changelog": "Hub project list and TUI project picker, checked against the success criteria"}
+{"at": "2026-12-23T05:45:19Z", "event": "done", "task": "4.0.5", "owner": "michael", "from": "pending", "to": "done", "changelog": "Claim details and auth errors in hub mode, checked against the success criteria"}
+{"at": "2026-12-23T05:45:20Z", "event": "done", "task": "4.0.6", "owner": "michael", "from": "pending", "to": "done", "changelog": "Remote-mode docs and 0.13.0, checked against the success criteria", "phase_complete": true}

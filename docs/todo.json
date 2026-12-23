@@ -707,7 +707,7 @@
         {
           "id": "4.0.1",
           "title": "Hub routes for look-defer and look-clear",
-          "status": "pending",
+          "status": "done",
           "goal": "Add POST /api/<slug>/look-defer and POST /api/<slug>/look-clear (with a reject flag) to tidetable/serve.py, mapped to the existing cmd_look_defer / cmd_look_clear handlers, and the matching commands in tidetable/remote.py so `tidetable look-defer SLUG ID` works against a hub. Same auth, slug scope, owner and host handling as the done route. A refusal keeps the CLI's own wording in the JSON error body.",
           "touches": [
             "tidetable/serve.py",
@@ -723,12 +723,13 @@
           "tests": "python -m pytest tests/test_cli.py tests/test_serve.py -q",
           "complexity": "Medium",
           "created_at": "2026-10-17T00:00:00Z",
-          "updated_at": "2026-10-17T00:00:00Z"
+          "updated_at": "2026-12-23T05:33:38Z",
+          "changelog": "Hub look-defer and look-clear routes, checked against the success criteria"
         },
         {
           "id": "4.0.2",
           "title": "TUI defer, clear and reject over the hub",
-          "status": "pending",
+          "status": "done",
           "goal": "Wire Action::Defer, Clear and Reject in tui/src/hub.rs to the new routes so every action works in hub mode, and drop the 'the hub has no route' error. Keep the single-owner rule: the same owner string for start, done and these actions. The HubFake in the tests asserts the exact POST path and body for each action.",
           "touches": [
             "tui/src/hub.rs",
@@ -744,15 +745,16 @@
           "tests": "cd tui && cargo test && cargo clippy --all-targets -- -D warnings",
           "complexity": "Medium",
           "created_at": "2026-10-17T00:00:00Z",
-          "updated_at": "2026-10-17T00:00:00Z",
+          "updated_at": "2026-12-23T05:45:18Z",
           "prerequisites": [
             "4.0.1"
-          ]
+          ],
+          "changelog": "TUI defer, clear and reject over the hub, checked against the success criteria"
         },
         {
           "id": "4.0.3",
           "title": "Project slug resolution",
-          "status": "pending",
+          "status": "done",
           "goal": "`tidetable tui` in hub mode must not stop at 'hub mode needs a project slug'. Resolve the slug in this order: argument, $TIDETABLE_PROJECT, a `slug` key in a `.tidetable/config.json` at the repo root, and if none, the picker from 4.0.4. Do not read git remotes: the suite is not tied to one host. Document the order.",
           "touches": [
             "tui/src/main.rs",
@@ -768,12 +770,13 @@
           "tests": "cd tui && cargo test && cargo clippy --all-targets -- -D warnings && python -m pytest tests/test_tui.py -q",
           "complexity": "Medium",
           "created_at": "2026-10-17T00:00:00Z",
-          "updated_at": "2026-10-17T00:00:00Z"
+          "updated_at": "2026-12-23T05:33:39Z",
+          "changelog": "TUI project slug resolution, checked against the success criteria"
         },
         {
           "id": "4.0.4",
           "title": "Hub project list and TUI project picker",
-          "status": "pending",
+          "status": "done",
           "goal": "Add GET /api/projects returning the slugs and titles the calling token may see (never a slug it cannot access), and a picker state in the TUI that lists them, with j/k and Enter, when hub mode has no slug. The picker lives in the same view system as the todo-file picker.",
           "touches": [
             "tidetable/serve.py",
@@ -789,15 +792,16 @@
           "tests": "cd tui && cargo test && cargo clippy --all-targets -- -D warnings && python -m pytest tests/test_cli.py tests/test_serve.py -q",
           "complexity": "Medium",
           "created_at": "2026-10-17T00:00:00Z",
-          "updated_at": "2026-10-17T00:00:00Z",
+          "updated_at": "2026-12-23T05:45:19Z",
           "prerequisites": [
             "4.0.3"
-          ]
+          ],
+          "changelog": "Hub project list and TUI project picker, checked against the success criteria"
         },
         {
           "id": "4.0.5",
           "title": "Remote claim details and auth errors",
-          "status": "pending",
+          "status": "done",
           "goal": "Show the claim owner and lease time left on in-progress rows in hub mode, so a task held by someone else reads as such before you press d. Separate 'cannot reach the hub' (offline, dimmed last snapshot) from 'token rejected' (401) and 'no access to this project' (403): the latter two say what to change and never keep retrying. The token never appears in a frame, an error or a log.",
           "touches": [
             "tui/src/refresh.rs",
@@ -813,15 +817,16 @@
           "tests": "cd tui && cargo test && cargo clippy --all-targets -- -D warnings",
           "complexity": "Medium",
           "created_at": "2026-10-17T00:00:00Z",
-          "updated_at": "2026-10-17T00:00:00Z",
+          "updated_at": "2026-12-23T05:45:19Z",
           "prerequisites": [
             "4.0.2"
-          ]
+          ],
+          "changelog": "Claim details and auth errors in hub mode, checked against the success criteria"
         },
         {
           "id": "4.0.6",
           "title": "Remote-mode docs, version and release",
-          "status": "pending",
+          "status": "done",
           "goal": "Update README, docs/integration-guide.md (the local-or-hub table now says every action works in both), skills/tidetable/SKILL.md and AGENTS.md; add a CHANGELOG entry and bump to 0.13.0 in pyproject.toml and tidetable/__init__.py. List what a person must still check by eye against a real hub.",
           "touches": [
             "README.md",
@@ -840,12 +845,13 @@
           "tests": "python -m pytest -q && cd tui && cargo test",
           "complexity": "Medium",
           "created_at": "2026-10-17T00:00:00Z",
-          "updated_at": "2026-10-17T00:00:00Z",
+          "updated_at": "2026-12-23T05:45:20Z",
           "prerequisites": [
             "4.0.2",
             "4.0.4",
             "4.0.5"
-          ]
+          ],
+          "changelog": "Remote-mode docs and 0.13.0, checked against the success criteria"
         }
       ]
     },
