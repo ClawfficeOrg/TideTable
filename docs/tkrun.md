@@ -75,6 +75,10 @@ task state.
   and nothing starts behind it.
 - A merge conflict leaves the job branch and worktree in place, puts the task
   back to pending, and counts as a failure.
+- A rerun on the same day never touches a job worktree or branch that is already
+  there. It logs `KEEP <id>` with where the earlier work is and uses the next free
+  name (`tkrun/<date>-<id>-2`). Remove the old one yourself when you are done:
+  `git worktree remove <path>`, then `git branch -D <branch>`.
 - **Do not share one `CARGO_TARGET_DIR` between worktrees of the same crate.**
   Cargo can reuse another worktree's compiled workspace crates, so an agent gets
   compile errors about fields and functions that are not in its own source

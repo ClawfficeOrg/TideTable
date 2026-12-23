@@ -44,3 +44,38 @@ jobs:
           chmod +x ralph/ralph-json.sh
           ./ralph/ralph-json.sh validate examples/simple-project.json
           ./ralph/ralph-json.sh ready examples/zoidmatter-v7-example.json --json
+
+  tui:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: tui
+        shell: bash
+    env:
+      # Pinned, so a new clippy lint cannot fail a change that did not cause it.
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"      # same major as web/Dockerfile
+      - run: npm ci
+      # The build runs first: it generates the types svelte-check reads.
+      - run: npm run build
+      - run: npx svelte-check

@@ -36,7 +36,7 @@ docker-compose.yml                       VPS hub, built from this repo (git pull
 deploy/                                  compose.yml, compose.vps.yml (superseded), migrations, registry.json
 tests/                                   stdlib unittest suite (test_cli, sidebar,
                                          overnight (compat shim), integrations, projector, tokens)
-.github/workflows/ci.yml                 Tests + example validation, Linux/Windows
+.github/workflows/ci.yml                 Python, TUI and web checks (Linux/Windows; web on Linux)
 docs/                                    philosophy, integration guide, memory,
                                          module-plan, notes, tkrun,
                                          singularity.lanes

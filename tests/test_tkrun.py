@@ -349,6 +349,37 @@ class TKRunRunTests(unittest.TestCase):
         self.assertEqual(statuses, ["done", "pending"])
         self.assertIn(s.branch + "-", _git(s.root, "branch", "--list"))
 
+    def test_a_rerun_leaves_a_kept_conflict_alone_and_uses_the_next_name(self):
+        s = self.parallel_scratch([["a/"], ["b/"]])
+        track = s.root.parent / "track.log"
+        s.run("done", "--hours", "1", "--jobs", "2", STUB_TRACK=str(track), STUB_SLEEP="2.5")
+        tid = next(t for t in ("1.1", "1.2") if s.status(t) == "pending")
+        kept = s.work.parent / f"{s.work.name}-{tid}"
+        tip = _git(s.root, "rev-parse", f"{s.branch}-{tid}")
+        (kept / "half-resolved.txt").write_text("mine", encoding="utf-8")
+
+        code, out = s.run("done", "--hours", "1", "--jobs", "2", STUB_PER_TASK="1")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"KEEP {tid}: work from an earlier run", out)
+        self.assertEqual(s.status(tid), "done")
+        self.assertEqual((kept / "half-resolved.txt").read_text(encoding="utf-8"), "mine")
+        self.assertEqual(_git(s.root, "rev-parse", f"{s.branch}-{tid}"), tip)
+        # the rerun's own worktree and branch are cleaned up as usual
+        self.assertFalse((s.work.parent / f"{s.work.name}-{tid}-2").exists())
+        self.assertNotIn(f"{tid}-2", _git(s.root, "branch", "--list"))
+
+    def test_a_rerun_never_resets_a_kept_branch_whose_worktree_is_gone(self):
+        s = self.parallel_scratch([["a/"]])
+        _git(s.root, "branch", f"{s.branch}-1.1")
+        _git(s.root, "branch", f"{s.branch}-1.1-2")
+        _git(s.root, "commit", "-q", "--allow-empty", "-m", "main moves on")
+        tips = [_git(s.root, "rev-parse", f"{s.branch}-{n}") for n in ("1.1", "1.1-2")]
+        code, out = s.run("done", "--hours", "1", "--jobs", "2", STUB_PER_TASK="1")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"this job uses {s.branch}-1.1-3", out)
+        self.assertEqual(s.status("1.1"), "done")
+        self.assertEqual(tips, [_git(s.root, "rev-parse", f"{s.branch}-{n}") for n in ("1.1", "1.1-2")])
+
     def repair_scratch(self, **cfg) -> Scratch:
         s = self.scratch(tasks=1)
         gate = "import os, sys; sys.exit(0 if os.path.exists('fixed.txt') else 1)"

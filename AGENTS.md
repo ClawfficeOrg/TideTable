@@ -44,6 +44,7 @@ tidetable agents show                    # resolved tier -> provider/model
 tidetable validate examples/simple-project.json
 pip install .                               # non-editable install must keep working
 (cd tui && cargo test && cargo clippy --all-targets -- -D warnings)   # when tui/ changed
+(cd web && npm ci && npm run build && npx svelte-check)               # when web/ changed
 ```
 
 The tkrun tests spawn `python -m tidetable` from a temp directory, so the package

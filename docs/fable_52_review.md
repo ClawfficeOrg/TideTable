@@ -2,10 +2,10 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1–M17 are fixed, each
+**Status (2026-12-22):** H1, H2, H3, M1–M17, L2 and L14 are fixed, each
 marked below with its helper and test. The two AGENTS.md notes under Check results are
-fixed too. Every item in the suggested order is done; only the Low items are
-open.
+fixed too. Every item in the suggested order is done; only the other Low
+items are open.
 
 ## Scope and method
 
@@ -278,6 +278,8 @@ its task stays queued, in the same round (last `look_defer` time), with the same
 - **L2. A same-day rerun discards kept work.** `tkrun.py:1861-1864` force-removes a leftover
   job worktree and resets its branch with `-B`, including one kept after a merge conflict
   "for you".
+  *Fixed 2026-12-22: `make_job` never removes or resets what is there; it takes the
+  next free name and logs `KEEP`. Tests: `test_a_rerun_*` in `tests/test_tkrun.py`.*
 - **L3. Phase prerequisite cycles are not detected.** `cli.py:449-452`, `476-505`:
   `find_cycles` walks task prerequisites only. Two phases that require each other validate
   clean and never run.
@@ -306,6 +308,8 @@ its task stays queued, in the same round (last `look_defer` time), with the same
   Ctrl+C and does not scroll.
 - **L14. CI does not build or test `tui/` or `web/`.** `.github/workflows/ci.yml` runs the
   Python suite only; the cargo commands in AGENTS.md are manual.
+  *Fixed 2026-12-22: `tui` and `web` jobs in `ci.yml`. They run only once GitHub
+  Actions is enabled for the repository; it was off on this date.*
 - **L15. Orphaned event logs are tracked.** `docs/todo-sidebars.json.events.jsonl`,
   `todo-tui.json.events.jsonl` and `todo-vps-hub.json.events.jsonl` have no todo file.
 

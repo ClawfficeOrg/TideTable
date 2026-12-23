@@ -396,7 +396,8 @@ merged back `--no-ff` as it finishes, one at a time.
   `--jobs`. The run ends when none of the named tasks is left.
 - A merge conflict leaves the job's branch and worktree in place, reopens the
   task. An exception keeps the worktree too (`KEEP <id>`); a failed *gate* does
-  not.
+  not. A same-day rerun leaves kept work alone and uses `<id>-2`; removing the
+  old worktree and branch is up to the user.
 - Do **not** share one `CARGO_TARGET_DIR` between worktrees of a crate. The
   default, a `target/` per worktree, is correct; a shared one gives an agent
   another worktree's artifacts and compile errors. `parallel.job_env` is for

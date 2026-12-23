@@ -2040,14 +2040,28 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
         return None
 
     def make_job(self, task: dict) -> "Runner":
-        """A runner for one task: own worktree and branch cut from the run branch."""
+        """A runner for one task: own worktree and branch cut from the run branch.
+
+        A worktree or branch already there is work an earlier run kept (a merge conflict,
+        a crash) or never got to finish. It may be the only copy, so it is never removed
+        or reset: this job takes the next free name, `<id>-2` and so on.
+        """
         tid = task["id"]
-        branch = f"{self.branch}-{tid}"
-        path = self.wt_path.parent / f"{self.wt_path.name}-{tid}"
-        if path.exists():
-            self.log(f"WARN removing leftover job worktree {path}")
-            git(self.home, "worktree", "remove", "--force", str(path))
-        r = git(self.home, "worktree", "add", "-B", branch, str(path), self.branch)
+        n, suffix, kept = 1, tid, []
+        while True:
+            branch = f"{self.branch}-{suffix}"
+            path = self.wt_path.parent / f"{self.wt_path.name}-{suffix}"
+            has_branch = git(self.home, "rev-parse", "--verify", "--quiet",
+                             f"refs/heads/{branch}").code == 0
+            if not has_branch and not path.exists():
+                break
+            kept.append(f"{branch} ({path})" if path.exists() else branch)
+            n += 1
+            suffix = f"{tid}-{n}"
+        if kept:
+            self.log(f"KEEP {tid}: work from an earlier run is left alone in {', '.join(kept)}; "
+                     f"this job uses {branch}")
+        r = git(self.home, "worktree", "add", "-b", branch, str(path), self.branch)
         if r.code:
             raise RuntimeError(f"could not create job worktree {path}: {r.out}{r.err}")
         job = copy.copy(self)

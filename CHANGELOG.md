@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A same-day `tkrun` rerun no longer discards kept work.** A parallel job's worktree kept after a merge conflict or crash was force-removed, and its branch reset, when the task ran again. The old worktree and branch are now left alone; the new job uses the next free name (`tkrun/<date>-<id>-2`) and logs where the earlier work is.
+- **CI now checks `tui/` and `web/`.** Formatting, clippy and the tests for the TUI on Linux and Windows, and the build and `svelte-check` for the dashboard. Only the Python suite ran before.
 - **A slow hub or a stuck CLI no longer freezes the TUI.** Reads and actions run on their own thread, so keys, and `q`, always work. The footer shows an action or a slow refresh that is still waiting. Quitting before a confirmed action is answered takes a second `q`.
 - **Review ticks no longer outlive what they were for.** A task that was rejected and came back, or whose criteria were edited, was still shown as "all checked, ready to clear". A tick now lasts only while the task stays in the queue and its criterion reads the same. Ticks saved by an older version are dropped once.
 - **Reconnecting to the event stream no longer drops events.** An event's `id` was its row in a list re-sorted on every poll, so an event from another project in the same second could be skipped or sent twice, and an id meant something else under another `?slugs=`. The id is now the position in each project's log, like `a:120,b:0`; treat it as opaque. A numeric id from an older hub replays from the start. Each connection now reads only new events, not every log once a second.

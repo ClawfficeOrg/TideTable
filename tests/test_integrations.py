@@ -31,7 +31,7 @@ class IntegrationsTests(unittest.TestCase):
     def setUp(self):
         self._tmp = TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.tmp = Path(self._tmp.name)
+        self.tmp = Path(self._tmp.name).resolve()   # CI's temp path is a Windows short name
         self.src = self.tmp / "integrations"
         for n in integrations.NAMES:
             (self.src / n).mkdir(parents=True)
