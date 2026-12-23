@@ -25,6 +25,7 @@ tidetable/serve.py                    Single-writer HTTP API (`serve`)
 tidetable/remote.py                   `--server` client for it
 tidetable/mint.py, register.py        `mint-token`, `register-project`
 tidetable/tui.py                      `tidetable tui`: launches the binary
+crates/tidetable-core/                Rust core in progress; nothing uses it yet
 tui/                                  tidetable-tui, the terminal UI (Rust)
 tidetable/projector.py                Projection + presence for the hub
 tidetable/sessions.py                 Session/token handling for the hub
@@ -41,7 +42,7 @@ docker-compose.yml                       VPS hub, built from this repo (git pull
 deploy/                                  compose.yml, compose.vps.yml (superseded), migrations, registry.json
 tests/                                   stdlib unittest suite (cli, sidebar, tkrun, tui,
                                          codex, integrations, projector, tokens, mint, register)
-.github/workflows/ci.yml                 Python, TUI and web checks (Linux/Windows; web on Linux)
+.github/workflows/ci.yml                 Python, TUI, Rust core and web checks (Linux/Windows; web on Linux)
 docs/                                    philosophy, integration guide, permissions,
                                          memory, module-plan, rust-port, notes, tkrun,
                                          singularity.lanes
@@ -105,8 +106,9 @@ pyproject.toml                           setuptools packaging, console script
 - v0.13.0: every TUI action works against a hub, with a project picker; stale hub
   writes are refused against a `base` and listed by `conflicts`; `edit` changes a
   task's plan fields; a Codex side panel; and the fixes from
-  `docs/fable_52_review.md`, all closed. Roadmap phases 5.0 (Rust core) and 6.0
-  (multi-user hub) have not been started.
+  `docs/fable_52_review.md`, all closed.
+- Unreleased: phase 5.0 (Rust core) has its first task, `crates/tidetable-core` with the
+  model, storage and lock. Phase 6.0 (multi-user hub) has not been started.
 - The repo's `docs/todo.json` and the hub's `tidetable` project are two copies that
   do not sync. Make a status change in both.
 - Tests are stdlib `unittest`, run on Linux and Windows in CI against a

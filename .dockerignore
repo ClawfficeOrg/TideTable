@@ -5,6 +5,8 @@ build
 *.egg-info
 tests
 web
+tui
+crates
 deploy/migrations
 **/__pycache__
 *.env

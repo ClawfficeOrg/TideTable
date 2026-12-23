@@ -24,3 +24,5 @@
 {"at": "2026-12-23T05:45:19Z", "event": "done", "task": "4.0.4", "owner": "michael", "from": "pending", "to": "done", "changelog": "Hub project list and TUI project picker, checked against the success criteria"}
 {"at": "2026-12-23T05:45:19Z", "event": "done", "task": "4.0.5", "owner": "michael", "from": "pending", "to": "done", "changelog": "Claim details and auth errors in hub mode, checked against the success criteria"}
 {"at": "2026-12-23T05:45:20Z", "event": "done", "task": "4.0.6", "owner": "michael", "from": "pending", "to": "done", "changelog": "Remote-mode docs and 0.13.0, checked against the success criteria", "phase_complete": true}
+{"at": "2026-12-23T10:52:40Z", "event": "start", "task": "5.0.1", "owner": "Morrissey5070Ti:77348", "from": "pending", "to": "in_progress", "lease_expires_at": "2026-12-23T14:52:40Z"}
+{"at": "2026-12-23T11:03:44Z", "event": "done", "task": "5.0.1", "owner": "Morrissey5070Ti:77348", "from": "in_progress", "to": "done"}

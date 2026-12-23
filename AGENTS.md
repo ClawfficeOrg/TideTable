@@ -31,6 +31,7 @@ tidetable/remote.py                 `--server` client: argv -> hub HTTP route, n
 tidetable/tui.py                    `tidetable tui`: finds tidetable-tui, builds the (tmux) command line, no logic
 tui/                                tidetable-tui, the ratatui front end (Rust, not in the wheel; `cd tui && cargo test`)
 tidetable/jsonio.py                 Atomic writes, the file lock, the event log
+crates/tidetable-core/              Rust core in progress (docs/rust-port.md): model, storage, lock; nothing uses it yet
 tidetable/__main__.py               python -m tidetable
 taskerkeeper/                          Pre-0.9 name: aliases every tidetable module, no logic
 tidetable/schema/todo-v1.schema.json  JSON Schema (draft 2020-12), package data
@@ -53,6 +54,7 @@ tidetable agents show                    # resolved tier -> provider/model
 tidetable validate examples/simple-project.json
 pip install .                               # non-editable install must keep working
 (cd tui && cargo test && cargo clippy --all-targets -- -D warnings)   # when tui/ changed
+(cd crates/tidetable-core && TIDETABLE_PYTHON=python cargo test && cargo clippy --all-targets -- -D warnings)   # when crates/ or jsonio.py changed
 (cd web && npm ci && npm run build && npx svelte-check)               # when web/ changed
 ```
 
@@ -163,6 +165,8 @@ there. Handlers may raise; `_Handler._handle` turns it into a JSON answer.
 writes a temp file and renames. Both live in `tidetable/jsonio.py`. Parallel
 agents are the entire point; a plain `open(path, "w")` reintroduces lost updates.
 Nothing deletes a lock file outside `FileLock`, which checks and deletes under `_guard`.
+`crates/tidetable-core` implements the same protocol and shares files with Python: change the
+lock, the guard or the write in both, and run the crate's tests with `TIDETABLE_PYTHON` set.
 
 **TideTable never calls a provider.** `agents.py` resolves a tier to a
 provider/model string and hands it to whoever is dispatching. Do not add an SDK
@@ -267,8 +271,8 @@ with its index row, in the commit message.
   code prevents; match that.
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
 - Bump the version everywhere at once: `version` in `pyproject.toml`,
-  `__version__` in `tidetable/__init__.py`, `tui/Cargo.toml` with its
-  `Cargo.lock` entry, and the Codex plugin's `plugin.json`. Move the
+  `__version__` in `tidetable/__init__.py`, `tui/Cargo.toml` and
+  `crates/tidetable-core/Cargo.toml` with their `Cargo.lock` entries, and the Codex plugin's `plugin.json`. Move the
   `CHANGELOG.md` entries from Unreleased to a dated heading, then tag `vX.Y.Z`.
 
 ## Working on a TideTable todo file

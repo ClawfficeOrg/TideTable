@@ -1,6 +1,7 @@
 # Rust port: the contract tkrun depends on
 
-**Status:** plan, nothing ported yet.
+**Status:** started. `crates/tidetable-core` has the model, storage and lock (§5); no
+command is ported and nothing uses the crate yet.
 **Goal:** move the TideTable core (todo model, scheduling, claims, validation)
 into Rust so `tidetable-tui` and embedders like Oarlock stop needing a Python
 install, without changing what TKRun sees.
@@ -447,6 +448,9 @@ retrying up to 8 times with 50ms delay, because Windows refuses a rename while
 another process holds the target open. A port that does a bare
 `fs::rename` will produce intermittent failures under TKRun's parallel jobs.
 
+The Rust crate keeps a file's existing line endings, where Python on Windows always writes
+CRLF. It keeps key order, unknown keys and the text of numbers.
+
 ### Event log
 
 Every mutation appends one line to `<todo>.events.jsonl` via `append_event`:
@@ -456,6 +460,7 @@ append-only and never rewritten. `history` replays it.
 The hub is stricter (`jsonio.commit`): event first, then the todo file, and if the
 second fails the log is truncated back. It ignores `TIDETABLE_EVENTS=0`, because the
 stale-write check counts lines. Both paths start a new line if the last one is torn.
+The crate has `append_event` only; `commit` and the conflict list come with the hub port.
 
 ---
 
@@ -543,7 +548,9 @@ fails because the other process still has the lock file open for reading. It
 surfaced as an uncaught traceback out of `cmd_status`, not a clean refusal. It
 reproduced once under deliberate racing and not on retry. Either wrap that
 unlink, or treat "already gone" and "still open" the same way; the Rust
-implementation should not copy the unguarded unlink.
+implementation should not copy the unguarded unlink. Fixed in both: they retry for two
+seconds. If a reader still has the file open, Python raises, while Rust empties the lock
+file so that it ages out instead of naming a live process.
 
 **`agents show` / `agents providers` take `--todo`, not a positional path.**
 Every other command takes a positional. Easy to trip over in a harness; worth

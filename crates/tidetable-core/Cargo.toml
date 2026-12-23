@@ -1,0 +1,27 @@
+[package]
+name = "tidetable-core"
+version = "0.13.0"
+edition = "2021"
+rust-version = "1.88"
+description = "TideTable's todo model, storage and file lock, shared by the Rust front ends"
+license = "MIT"
+publish = false
+
+[dependencies]
+# preserve_order: saving must not reorder the keys of a hand-written roadmap.
+# arbitrary_precision: a number keeps its text, so Python's 1e-07 or a big int survives a save.
+# It breaks numbers inside serde `untagged` and `flatten` types; do not use those with this crate.
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+serde = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }

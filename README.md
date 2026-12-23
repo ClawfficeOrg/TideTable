@@ -397,6 +397,7 @@ TideTable/
 │   └── schema/
 │       └── todo-v1.schema.json # JSON Schema, shipped as package data
 ├── tui/                        # tidetable-tui, the terminal UI (Rust)
+├── crates/tidetable-core/      # Rust core, in progress; nothing uses it yet
 ├── web/                        # Read-only dashboard (SvelteKit)
 ├── integrations/               # opencode, pi, paseo, openchamber, codex
 ├── deploy/                     # Hub registry and Postgres migrations
@@ -414,7 +415,7 @@ TideTable/
 │   ├── integration-guide.md    # ZoidMatter + standalone setup
 │   ├── tkrun.md                # Unattended runs
 │   ├── permissions.md          # Who approves a shell command
-│   ├── rust-port.md            # Plan: Rust core
+│   ├── rust-port.md            # Rust core: contract and progress
 │   ├── module-plan.md          # Plan: importable core, exit codes, PyPI
 │   └── memory.md               # Project state for agents
 ├── examples/

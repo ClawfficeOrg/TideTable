@@ -863,7 +863,7 @@
         {
           "id": "5.0.1",
           "title": "Core crate, storage semantics and locking",
-          "status": "pending",
+          "status": "done",
           "goal": "New crates/tidetable-core, no GPUI and no printing: the task and phase model, load, atomic write, the append-only event log, and FileLock. Reuse tidetable/schema/todo-v1.schema.json verbatim rather than re-specifying the format. Reproduce the lock exactly: JSON payload with pid, host and at; stale when the pid is positively dead on this host or the file is older than 300s and liveness is unknown; exclusive create; 10s timeout polling every 50ms. The Windows liveness probe must return alive, dead or unknown using OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION, never a signal probe, because os.kill(pid, 0) terminates the process there. do not copy the unguarded unlink in FileLock.__exit__: treat already-gone and still-open alike. Writes rename with retry, as jsonio.write_json does, because Windows refuses a rename over an open file.",
           "touches": [
             "crates/tidetable-core/src",
@@ -879,7 +879,7 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-10-22T07:16:35Z",
-          "updated_at": "2026-10-22T07:16:35Z"
+          "updated_at": "2026-12-23T11:03:44Z"
         },
         {
           "id": "5.0.2",

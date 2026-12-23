@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`crates/tidetable-core`**, the first piece of the Rust core: the todo model, atomic writes, the event log and the file lock. It has no commands yet and nothing uses it; the Python CLI is unchanged. Rust and Python processes can work on one todo file at the same time. See `docs/rust-port.md`.
+
 ## [0.13.0] — 2026-12-23
 
 ### Added
