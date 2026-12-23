@@ -8,3 +8,13 @@
 {"at": "2026-10-22T07:17:29Z", "event": "add", "task": "5.0.7", "owner": "Morrissey5070Ti:65168", "to": "pending", "complexity": "Medium", "agent": "mid_dev_agent"}
 {"at": "2026-10-22T07:17:42Z", "event": "add", "task": "5.0.8", "owner": "Morrissey5070Ti:39284", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
 {"at": "2026-10-22T07:17:59Z", "event": "add", "task": "5.0.9", "owner": "Morrissey5070Ti:57124", "to": "pending", "complexity": "Low", "agent": "basic_dev_agent"}
+{"at": "2026-12-18T15:50:01Z", "event": "add-phase", "phase": "6.0", "owner": "Morrissey5070Ti:33396", "title": "Multi-user hub with Authentik, project roles and verified ownership"}
+{"at": "2026-12-18T15:50:02Z", "event": "add", "task": "6.0.1", "owner": "Morrissey5070Ti:31352", "to": "pending", "complexity": "Medium", "agent": "mid_dev_agent"}
+{"at": "2026-12-18T15:50:02Z", "event": "add", "task": "6.0.2", "owner": "Morrissey5070Ti:46888", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-18T15:50:03Z", "event": "add", "task": "6.0.3", "owner": "Morrissey5070Ti:38320", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-18T15:50:03Z", "event": "add", "task": "6.0.4", "owner": "Morrissey5070Ti:58800", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-18T15:50:03Z", "event": "add", "task": "6.0.5", "owner": "Morrissey5070Ti:16684", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-18T15:50:04Z", "event": "add", "task": "6.0.6", "owner": "Morrissey5070Ti:48768", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-18T15:50:04Z", "event": "add", "task": "6.0.7", "owner": "Morrissey5070Ti:64404", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-18T15:50:05Z", "event": "add", "task": "6.0.8", "owner": "Morrissey5070Ti:3992", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-18T15:50:05Z", "event": "add", "task": "6.0.9", "owner": "Morrissey5070Ti:48624", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}

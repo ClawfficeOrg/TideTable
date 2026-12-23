@@ -1050,6 +1050,230 @@
           "updated_at": "2026-10-22T07:17:59Z"
         }
       ]
+    },
+    {
+      "id": "6.0",
+      "title": "Multi-user hub with Authentik, project roles and verified ownership",
+      "goal": "People and agents share projects with individual identities, role-based permissions and server-verified task ownership across the dashboard, CLI, TUI and TKRun.",
+      "tasks": [
+        {
+          "id": "6.0.1",
+          "title": "Define the identity model and project permission matrix",
+          "status": "pending",
+          "goal": "Specify stable identities for people, service agents and their workers. Map every hub operation to Admin, Maintainer, Developer, Viewer and Agent permissions. Separate global administration from project membership.",
+          "touches": [
+            "docs/multi-user.md",
+            "tests/fixtures/permissions.json"
+          ],
+          "success": [
+            "The matrix covers discovery, reads, live streams, task transitions, force, membership and token administration. Unlisted actions are denied by default.",
+            "Examples cover one person with different roles in two projects, an agent restricted to one project and a user without membership."
+          ],
+          "prerequisites": [],
+          "complexity": "Medium",
+          "agent": "mid_dev_agent",
+          "created_at": "2026-12-18T15:50:02Z",
+          "updated_at": "2026-12-18T15:50:02Z"
+        },
+        {
+          "id": "6.0.2",
+          "title": "Connect dashboard sign-in to Authentik via Better Auth",
+          "status": "pending",
+          "goal": "Use SvelteKit and Authentik OIDC for login, callback, session renewal and logout. Bind users by issuer and subject. Give the hub a verifiable user identity on proxied requests and streams.",
+          "touches": [
+            "web/src",
+            "web/package.json",
+            "web/package-lock.json",
+            "tidetable/auth.py",
+            "tests/test_auth.py",
+            "docker-compose.yml",
+            ".env.example"
+          ],
+          "success": [
+            "Integration tests cover login, logout, expired sessions, invalid issuer or audience, forged identity headers and cross-site writes.",
+            "Changing email preserves identity. Browser assets and responses expose no hub administrator token or OIDC client secret."
+          ],
+          "prerequisites": [
+            "6.0.1"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-18T15:50:02Z",
+          "updated_at": "2026-12-18T15:50:02Z"
+        },
+        {
+          "id": "6.0.3",
+          "title": "Manage users, teams and project role assignments",
+          "status": "pending",
+          "goal": "Persist memberships and role grants in the hub. Provide protected administration routes and dashboard controls to bootstrap the first admin, invite or disable users, manage teams and grant or revoke project access.",
+          "touches": [
+            "tidetable/access.py",
+            "tidetable/serve.py",
+            "web/src",
+            "tests/test_access.py"
+          ],
+          "success": [
+            "Tests cover direct and inherited grants, removal from a team, disabled accounts, unauthorized role changes and protection of the last administrator.",
+            "Membership changes survive restart and record the acting identity, target, project and change."
+          ],
+          "prerequisites": [
+            "6.0.2"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-18T15:50:03Z",
+          "updated_at": "2026-12-18T15:50:03Z"
+        },
+        {
+          "id": "6.0.4",
+          "title": "Bind personal and machine credentials to verified identities",
+          "status": "pending",
+          "goal": "Issue individually revocable credentials for CLI users and service agents. Limit each credential to the intersection of current role grants, permitted projects and token scopes. Provide a migration path for legacy tokens.",
+          "touches": [
+            "tidetable/tokens.py",
+            "tidetable/mint.py",
+            "tidetable/serve.py",
+            "tests/test_tokens.py"
+          ],
+          "success": [
+            "Tests prove that rotation preserves identity, revocation and expiry stop access, and a user cannot mint broader privileges than they hold.",
+            "Multi-user mode rejects unbound credentials including the shared TK_API_TOKEN for ordinary project access. Secrets stay out of logs and history."
+          ],
+          "prerequisites": [
+            "6.0.3"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-18T15:50:03Z",
+          "updated_at": "2026-12-18T15:50:03Z"
+        },
+        {
+          "id": "6.0.5",
+          "title": "Enforce project roles on every hub route and stream",
+          "status": "pending",
+          "goal": "Centralize authorization before reads and writes. Filter project lists, dashboard data, agent sessions, history and event replay by current grants. Recheck active subscriptions when permissions change.",
+          "touches": [
+            "tidetable/serve.py",
+            "tidetable/access.py",
+            "tidetable/projector.py",
+            "tests/test_authorization.py"
+          ],
+          "success": [
+            "Table-driven tests exercise each role against the route matrix and fail when a new route has no policy.",
+            "Viewers cannot write. Unauthorized projects never appear in discovery, direct reads, replay or live events, including after revocation."
+          ],
+          "prerequisites": [
+            "6.0.4"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-18T15:50:03Z",
+          "updated_at": "2026-12-18T15:50:03Z"
+        },
+        {
+          "id": "6.0.6",
+          "title": "Verify task ownership on the server and audit overrides",
+          "status": "pending",
+          "goal": "Derive the claim holder from the authenticated principal and a bound worker identity. Treat client owner, actor and host as display metadata only. Use existing locked transitions and lease rules for next, start, renew, done, reset, defer and retirement.",
+          "touches": [
+            "tidetable/serve.py",
+            "tidetable/cli.py",
+            "tidetable/sessions.py",
+            "tests/test_ownership.py"
+          ],
+          "success": [
+            "Concurrent starts yield one holder. A second user or sibling worker cannot impersonate the holder, renew or release its lease, or bypass checks with force.",
+            "Tests cover reconnect, expiry, reclaim and explicit privileged recovery. History records the verified actor, former holder and recovery reason. Local CLI semantics stay unchanged."
+          ],
+          "prerequisites": [
+            "6.0.5"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-18T15:50:04Z",
+          "updated_at": "2026-12-18T15:50:04Z"
+        },
+        {
+          "id": "6.0.7",
+          "title": "Expose role-aware controls and stable worker sessions across clients",
+          "status": "pending",
+          "goal": "Show the signed-in user, effective permissions and verified claim holders. Support individual credentials and distinct concurrent workers in the CLI, TUI, sidebar and TKRun. Keep scheduling and permission decisions on the hub.",
+          "touches": [
+            "web/src",
+            "tidetable/remote.py",
+            "tidetable/tkrun.py",
+            "tidetable/sidebar.py",
+            "tui/src",
+            "tests/test_remote.py",
+            "tests/test_tkrun.py"
+          ],
+          "success": [
+            "A user can start and finish work across separate CLI invocations. Parallel TKRun workers retain distinct claims.",
+            "Dashboard and TUI hide unavailable actions and explain expired credentials, denied actions and claim conflicts. Tests preserve remote JSON and local workflows."
+          ],
+          "prerequisites": [
+            "6.0.6"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-18T15:50:04Z",
+          "updated_at": "2026-12-18T15:50:04Z"
+        },
+        {
+          "id": "6.0.8",
+          "title": "Test and document multi-user rollout and recovery",
+          "status": "pending",
+          "goal": "Exercise a disposable Authentik deployment with two users, two projects and an agent. Document configuration, bootstrap, onboarding, migration of tokens and outstanding claims, revocation, backup and rollback.",
+          "touches": [
+            "tests/multi_user",
+            "docs/multi-user.md",
+            "docs/integration-guide.md",
+            "README.md",
+            "skills/tidetable/SKILL.md",
+            "CHANGELOG.md",
+            "deploy"
+          ],
+          "success": [
+            "End-to-end tests verify isolation, concurrent claims, privilege changes during a session, agent revocation and restart recovery.",
+            "A rehearsal upgrades and rolls back a legacy hub without losing todo data, claim history or administrator access."
+          ],
+          "prerequisites": [
+            "6.0.7"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-18T15:50:05Z",
+          "updated_at": "2026-12-18T15:50:05Z"
+        },
+        {
+          "id": "6.0.9",
+          "title": "Verify multi-user parity on the Rust hub",
+          "status": "pending",
+          "goal": "Apply the same identity, permission and ownership contract to the planned Rust server. Run the shared authorization fixtures and multi-user scenarios against both implementations before switching deployments.",
+          "touches": [
+            "crates/tidetable-core/src",
+            "src",
+            "tests/parity",
+            "tests/multi_user"
+          ],
+          "success": [
+            "Both servers agree on permitted operations, denials, filtered events, lease conflicts and verified audit identities.",
+            "A migrated deployment preserves memberships and revocations and rejects legacy identity spoofing."
+          ],
+          "prerequisites": [
+            "6.0.8",
+            "5.0.8"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-18T15:50:05Z",
+          "updated_at": "2026-12-18T15:50:05Z"
+        }
+      ],
+      "prerequisites": [
+        "1.3",
+        "1.4"
+      ]
     }
   ]
 }
