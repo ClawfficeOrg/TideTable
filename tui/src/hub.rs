@@ -687,14 +687,23 @@ mod tests {
     }
 
     fn one_shot_http(status: &str) -> (String, std::thread::JoinHandle<()>) {
-        use std::io::{Read, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let status = status.to_string();
         let handle = std::thread::spawn(move || {
             let (mut sock, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 1024];
-            let _ = sock.read(&mut buf);
+            // Read all of it, body included: closing with bytes unread resets the connection,
+            // and the client may then never see the answer.
+            let mut request = BufReader::new(sock.try_clone().unwrap());
+            let (mut line, mut body) = (String::new(), 0);
+            while request.read_line(&mut line).unwrap() > 2 {
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    body = n.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            request.read_exact(&mut vec![0; body]).unwrap();
             let _ = sock.write_all(
                 format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}")
                     .as_bytes(),
