@@ -1,0 +1,10 @@
+{
+  "name": "tidetable-local",
+  "interface": {"displayName": "TideTable"},
+  "plugins": [{
+    "name": "tidetable",
+    "source": {"source": "local", "path": "./tidetable"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Productivity"
+  }]
+}

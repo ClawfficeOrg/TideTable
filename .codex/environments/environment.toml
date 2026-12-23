@@ -1,0 +1,10 @@
+version = 1
+name = "TideTable"
+
+[setup]
+script = ""
+
+[[actions]]
+name = "TideTable"
+icon = "run"
+command = "python -m integrations.codex.tidetable.skills.tidetable-panel.panel docs/todo.json"

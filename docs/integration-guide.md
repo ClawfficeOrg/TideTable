@@ -413,10 +413,11 @@ plus blocked with reasons), then the **current-phase tree** and the
 **overall** phase tree. `--width` truncates lines, `--height` caps rows;
 sections that do not fit report `more` counts. Touches are basenamed so no
 absolute path leaks into a shared sidebar. Thin adapters under
-`integrations/` shell out to it and never reimplement scheduling:
+`integrations/` reuse the CLI or hub for scheduling:
 
 | Harness | Path | Mechanism |
 |---------|------|-----------|
+| Codex desktop | [integrations/codex/](../integrations/codex/README.md) | Ask Codex to open the TideTable panel in the right sidebar. Uses a local todo and the CLI for changes. Run `tidetable integrations install codex` for setup commands. |
 | OpenCode | `integrations/opencode/` | TUI plugin, `sidebar_content` slot |
 | Pi | `integrations/pi/` | Extension panel + `/tk-sidebar`; also loads under oh-my-pi `omp` |
 | OpenChamber | `integrations/openchamber/` | Rail panel over the serve API, task attach |

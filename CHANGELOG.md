@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The TideTable project action in Codex starts the local panel for `docs/todo.json` and prints its link in the integrated terminal.
+
+- TideTable 0.13.0 adds a Codex desktop plugin for the right sidebar with a live local task list, phase progress and review actions. `tidetable integrations install codex` prints the setup commands.
+
 - **Every TUI action works in hub mode.** `s` start, `d` done, `l` defer, `c` clear and `x` reject post their hub routes with one owner, and the toast matches the CLI.
 - **Hub slug resolution and project picker in `tidetable tui --server`.** The slug comes from the argument, `$TIDETABLE_PROJECT`, a `slug` key in the nearest `.tidetable/config.json`, or a picker over `GET /api/projects`. It never reads git remotes.
 - **Remote claim detail in the TUI.** In-progress rows show the owner, claim age and lease time left.

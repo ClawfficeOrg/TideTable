@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TideTable</title>
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#006957,#68e1c6);--line:light-dark(#d9e0df,#363b40);--muted:light-dark(#53616a,#a8b2bc);--bg:light-dark(#fff,#191b1f)}
+body{margin:auto;max-width:720px;background:var(--bg);font:14px/1.5 system-ui;overflow-wrap:anywhere}
+header{position:sticky;top:0;background:var(--bg);padding:14px 14px 10px;border-bottom:1px solid var(--line)}
+section,nav,footer{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+strong{font-size:17px;margin-right:auto}b,code{color:var(--accent)}
+button,input,textarea{color:inherit;background:transparent;border:1px solid var(--line);border-radius:7px;font:inherit;padding:5px 9px}
+button,summary{cursor:pointer}button:hover,button[aria-pressed=true],button.primary{background:var(--accent);color:var(--bg)}
+input,textarea,progress{box-sizing:border-box;width:100%;margin:8px 0;accent-color:var(--accent)}
+progress{height:6px;display:block}nav button{flex:1;font-size:13px}
+main,aside,output{display:block;padding:0 14px}
+output:not(:empty),aside:not(:empty){padding-block:8px;border-bottom:1px solid var(--line);white-space:pre-line}
+output{color:var(--accent)}h2,small{color:var(--muted);font-size:12px}h2{margin:20px 0 4px;letter-spacing:.04em}
+details{border-bottom:1px solid var(--line);padding:10px 0}
+summary{list-style:none;font-weight:500}summary small{display:block;font-weight:400;margin-top:3px}
+summary::before{content:'›';float:right;color:var(--muted)}details[open] summary::before{content:'⌄'}
+p{white-space:pre-line;margin:8px 0}dialog{max-width:min(340px,78vw);background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:12px}
+dialog::backdrop{background:#0008}footer{justify-content:flex-end}
+</style>
+<header>
+<section><strong><b>≋</b> TideTable</strong><button id="refresh" title="Refresh">↻ Refresh</button></section>
+<small id="stats">Connecting…</small><progress id="meter"></progress>
+<nav><button>Now</button><button>Phases</button><button>Review</button></nav>
+<input type="search" placeholder="Find by task, ID or file" aria-label="Filter tasks">
+</header>
+<output role="status"></output><aside></aside><main></main>
+<dialog><form><strong></strong><p></p><textarea rows="3" maxlength="2500"></textarea>
+<footer><button type="button">Cancel</button><button class="primary">Confirm</button></footer></form></dialog>
+<script>
+const $ = s => document.querySelector(s), tabs = [...document.querySelectorAll('nav button')]
+const token = location.hash.slice(1), modal = $('dialog'), note = $('textarea')
+const labels = {start:'Start',done:'Done','look-defer':'Defer for review','look-clear':'Approve',reject:'Return to pending'}
+let state, tab = 0, busy = false, pending, last = ''
+function add(parent, tag, text) {
+  const el = document.createElement(tag)
+  if (text) el.textContent = text
+  parent.append(el)
+  return el
+}
+function confirmAction(task, action) {
+  pending = {id:task.id, action}
+  $('dialog strong').textContent = labels[action] + '?'
+  $('dialog p').textContent = task.id + ' · ' + task.title
+  note.hidden = !['done','look-defer'].includes(action)
+  note.placeholder = action === 'done' ? 'Optional changelog' : 'What needs checking?'
+  note.value = ''
+  modal.showModal()
+}
+function render() {
+  if (!state) return
+  const main = $('main'), expanded = [...main.querySelectorAll('details[open]')].map(e=>e.dataset.id)
+  main.replaceChildren()
+  const tasks = state.phases.flatMap(p=>p.tasks), byId = new Map(tasks.map(t=>[t.id,t]))
+  const reviews = tasks.filter(t=>t.status==='needs_human_look')
+  const done = tasks.filter(t=>t.status==='done').length
+  $('#stats').textContent = state.file + ' · ' + done + '/' + tasks.length + ' done' + (state.readonly?' · Read only':'')
+  $('#meter').max = tasks.length || 1
+  $('#meter').value = done
+  tabs[2].textContent = 'Review ' + reviews.length
+  tabs.forEach((b,i)=>b.setAttribute('aria-pressed', i===tab))
+  const run = state.run
+  const aside = $('aside'), showLog = aside.querySelector('details')?.open
+  aside.replaceChildren()
+  if(run) {
+    const banner = add(aside,'details')
+    banner.open = Boolean(showLog)
+    add(banner,'summary',['TKRun',run.status,run.branch].filter(Boolean).join(' · '))
+    if(run.deadline) add(banner,'small','Deadline · '+run.deadline)
+    if(run.last) add(banner,'p',run.last)
+  }
+  const query = $('input').value.toLowerCase().trim()
+  function group(title, rows) {
+    const visible = rows.filter(t=>[t.id,t.title,t.goal,t.touches,t.claimed_by].join(' ').toLowerCase().includes(query))
+    if (!visible.length) return
+    add(main,'h2',title + ' · ' + visible.length)
+    for (const t of visible) {
+      const row = add(main,'details'), heading = add(row,'summary')
+      row.dataset.id = t.id
+      row.open = expanded.includes(t.id)
+      add(heading,'code',t.id+' ')
+      heading.append(t.title)
+      const blocked = state.blocked[t.id], overlap = state.deferred[t.id]
+      add(heading,'small', blocked ? 'Waiting for '+blocked.join(', ') : overlap ? 'Shares paths with '+overlap.join(', ') :
+        [t.status.replaceAll('_',' '),t.claimed_by].filter(Boolean).join(' · '))
+      if(t.human_look) add(row,'p','Review · '+t.human_look)
+      if(t.goal) add(row,'p',t.goal)
+      for(const criterion of t.success || []) add(row,'p','• '+criterion)
+      if(t.touches?.length) add(row,'p','Files · '+t.touches.join(', '))
+      if(t.lease_expires_at) add(row,'p','Lease until '+t.lease_expires_at)
+      if(state.readonly || blocked) continue
+      const actions = {pending:['start'],in_progress:['done','look-defer'],needs_human_look:['look-clear','reject']}[t.status] || []
+      const bar = add(row,'section')
+      for(const action of actions) add(bar,'button',labels[action]).onclick = ()=>confirmAction(t,action)
+    }
+  }
+  if(tab===0) {
+    group('In progress',state.current.map(id=>byId.get(id)))
+    group('Ready together',state.ready.map(id=>byId.get(id)))
+    group('Shared paths',Object.keys(state.deferred).map(id=>byId.get(id)))
+    group('Blocked',Object.keys(state.blocked).map(id=>byId.get(id)))
+  } else if(tab===1) {
+    for(const p of state.phases) group((p.complete?'✓ ':'')+p.id+' '+(p.title||''),p.tasks)
+  } else group('Awaiting review',reviews)
+  if(!main.childElementCount) add(main,'p',query?'No matching tasks.':tab===2?'Review queue is empty.':'No open tasks here.')
+}
+async function api(action) {
+  const response = await fetch('/api',{headers:{'X-Panel':token},method:action?'POST':'GET',body:JSON.stringify(action)})
+  const result = await response.json()
+  if(!response.ok) throw Error(result)
+  return result
+}
+async function refresh(action) {
+  if(busy) return
+  busy = true
+  $('.primary').disabled = true
+  try {
+    if(action) $('output').textContent = await api(action)
+    state = await api()
+    const json = JSON.stringify(state)
+    if(json!==last) {render(); last=json}
+    if($('output').dataset.failed==='yes' && !action) $('output').textContent=''
+    $('output').dataset.failed='no'
+  } catch(e) {
+    $('output').textContent = e.message
+    $('output').dataset.failed=action?'no':'yes'
+  } finally {busy=false; $('.primary').disabled=false}
+}
+$('form').onsubmit = e=>{e.preventDefault(); if(!busy){modal.close();refresh({...pending,note:note.value})}}
+$('footer button').onclick = ()=>modal.close()
+tabs.forEach((b,i)=>b.onclick=()=>{tab=i;render();window.scrollTo(0,0)})
+$('input').oninput = render
+$('#refresh').onclick = ()=>refresh()
+refresh()
+setInterval(()=>{if(!modal.open) refresh()},5000)
+</script>
+</html>

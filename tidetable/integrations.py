@@ -17,7 +17,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-NAMES = ("opencode", "pi", "paseo", "openchamber")
+NAMES = ("opencode", "pi", "paseo", "openchamber", "codex")
 OPENCODE_ENTRY = "tk-sidebar.ts"
 PASEO_ID = "paseo-tidetable"     # paseo-plugin.json `id`
 
@@ -138,6 +138,8 @@ def status(name: str, src: Path, args) -> dict:
     if name == "pi":
         return {"name": name, "target": "pi install " + str(src / "pi"),
                 "state": "managed by pi" if shutil.which("pi") else "pi not on PATH"}
+    if name == "codex":
+        return {"name": name, "target": str(src / "codex"), "state": "manual"}
     return {"name": name, "target": "Settings -> Extensions -> Add -> folder " + str(src / "openchamber"),
             "state": "manual"}
 
@@ -187,6 +189,9 @@ def install_one(name: str, src: Path, args) -> str:
         if r.returncode:
             raise ValueError(f"`{' '.join(cmd)}` failed: {r.stdout}{r.stderr}".strip())
         return "ran " + " ".join(cmd)
+    if name == "codex":
+        return (f'manual: codex plugin marketplace add "{src / "codex"}" then '
+                'codex plugin add tidetable@tidetable-local. Ask Codex to open the TideTable panel.')
     return ("manual: OpenChamber installs from its UI. Settings -> Extensions -> Add -> folder, paste "
             f"{src / 'openchamber'}, then run `tidetable serve` and set the token/slug under "
             "Settings -> Integrations")
@@ -225,6 +230,8 @@ def uninstall_one(name: str, src: Path, args) -> str:
         return ("would remove " if args.dry_run else "removed ") + str(dst)
     if name == "pi":
         return "remove it with pi's own package manager (pi list / pi remove)"
+    if name == "codex":
+        return "manual: codex plugin remove tidetable@tidetable-local then codex plugin marketplace remove tidetable-local"
     return "manual: remove the extension under Settings -> Extensions"
 
 

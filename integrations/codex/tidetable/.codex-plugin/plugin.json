@@ -1,0 +1,11 @@
+{
+  "name": "tidetable",
+  "version": "0.13.0",
+  "description": "Browse and review a local TideTable roadmap in the Codex browser side panel.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "TideTable",
+    "shortDescription": "Track tasks and review finished work alongside your chat.",
+    "defaultPrompt": ["Open the TideTable panel for this project."]
+  }
+}

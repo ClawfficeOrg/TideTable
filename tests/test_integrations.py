@@ -141,6 +141,13 @@ class IntegrationsTests(unittest.TestCase):
         self.assertEqual(set(rows), set(integrations.NAMES))
         self.assertEqual(rows["openchamber"]["state"], "manual")
 
+    def test_codex_install_and_remove_instructions(self) -> None:
+        for verb, command in (("install", "add"), ("uninstall", "remove")):
+            code, out = run("integrations", verb, "codex", "--dry-run", *self.base)
+            self.assertEqual(code, 0, out)
+            self.assertIn(f"codex plugin {command} tidetable@tidetable-local", out)
+            self.assertIn(f"codex plugin marketplace {command}", out)
+
     def test_unknown_name(self):
         code, out = run("integrations", "install", "nope", *self.base)
         self.assertEqual(code, 1)

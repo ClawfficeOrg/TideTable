@@ -295,6 +295,10 @@ tidetable sidebar docs/todo-v7.json --width 80 --height 40 --json
 # pi (extension panel, also loads under oh-my-pi omp), openchamber (rail panel
 # over the serve API), paseo (sidebar item + workspace panel via server RPC)
 
+# Codex desktop right sidebar, local files only. Prints manual installation commands.
+tidetable integrations install codex
+# Once installed, ask Codex to open the TideTable panel for the project.
+
 # TKRun: the unattended runner, on a throwaway worktree branch (`overnight` is a kept subcommand alias)
 tidetable tkrun init docs/todo-v7.json              # writes .tidetable/tkrun.json
 tidetable tkrun run  docs/todo-v7.json --dry-run    # preview: routing, gate, command, prompt
