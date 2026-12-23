@@ -67,9 +67,22 @@ if os.environ.get("STUB_ENVDUMP"):
                              "TIDETABLE_DECISION_ENDPOINT", "MY_JEV_KEY", "MY_BOOKING_KEY", "MY_LANE_KEY",
                              "KEEP_ME") if k in os.environ))
 if os.environ.get("STUB_TRACK"):
-    open(os.environ["STUB_TRACK"], "a").write("s %s %f\n" % (tid, time.time()))
-    time.sleep(float(os.environ.get("STUB_SLEEP", "1.0")))
-    open(os.environ["STUB_TRACK"], "a").write("e %s %f\n" % (tid, time.time()))
+    # Mark the start, stay a while, count who is running, mark the end. Whichever of two
+    # overlapping agents ends first counts both, so no clock is compared.
+    track, me = os.environ["STUB_TRACK"], "%s-%d" % (tid, os.getpid())
+    os.makedirs(track, exist_ok=True)
+    marks = lambda kind: {n[2:] for n in os.listdir(track) if n.startswith(kind + "-")}
+    open(os.path.join(track, "s-" + me), "w").close()
+    if os.environ.get("STUB_MEET"):  # stay until this many agents have started
+        until = time.monotonic() + 60
+        while len(marks("s")) < int(os.environ["STUB_MEET"]) and time.monotonic() < until:
+            time.sleep(0.05)
+    else:
+        time.sleep(float(os.environ.get("STUB_SLEEP", "1.0")))
+    ended = marks("e")  # before the starts: an agent ending in between still counts
+    with open(os.path.join(track, "n-" + me), "w") as f:
+        f.write(str(len(marks("s") - ended)))
+    open(os.path.join(track, "e-" + me), "w").close()
 if mode != "nochange":
     name = os.environ.get("STUB_FILE") or ("work-%s.txt" % tid if os.environ.get("STUB_PER_TASK") else "work.txt")
     open(name, "w").write("work for " + tid)
@@ -306,23 +319,18 @@ class TKRunRunTests(unittest.TestCase):
 
     @staticmethod
     def max_concurrency(track: Path) -> int:
-        events = sorted((float(ts), kind) for kind, _tid, ts in
-                        (ln.split() for ln in track.read_text().splitlines()))
-        cur = best = 0
-        for _ts, kind in events:
-            cur += 1 if kind == "s" else -1
-            best = max(best, cur)
-        return best
+        """The most stub agents that were running at one moment."""
+        return max(int(n.read_text()) for n in track.glob("n-*"))
 
     def test_jobs_run_disjoint_tasks_at_once_and_merge_them(self):
         s = self.parallel_scratch([["a/"], ["b/"], ["c/"]])
-        track = s.root.parent / "track.log"
-        code, out = s.run("done", "--hours", "1", "--jobs", "3", STUB_TRACK=str(track), STUB_SLEEP="2.5", STUB_PER_TASK="1")
+        track = s.root.parent / "track"
+        code, out = s.run("done", "--hours", "1", "--jobs", "3", STUB_TRACK=str(track), STUB_MEET="3", STUB_PER_TASK="1")
         self.assertEqual(code, 0, out)
         for tid in ("1.1", "1.2", "1.3"):
             self.assertEqual(s.status(tid), "done")
             self.assertTrue((s.work / f"work-{tid}.txt").exists())
-        self.assertGreaterEqual(self.max_concurrency(track), 2)
+        self.assertEqual(self.max_concurrency(track), 3)
         subjects = _git(s.root, "log", s.branch, "--format=%s")
         for tid in ("1.1", "1.2", "1.3"):
             self.assertIn(f"{tid}: add work file", subjects)
@@ -338,7 +346,7 @@ class TKRunRunTests(unittest.TestCase):
 
     def test_jobs_serialise_tasks_with_overlapping_or_missing_touches(self):
         s = self.parallel_scratch([["lib/"], ["lib/sub/"], []])
-        track = s.root.parent / "track.log"
+        track = s.root.parent / "track"
         code, out = s.run("done", "--hours", "1", "--jobs", "3", STUB_TRACK=str(track), STUB_SLEEP="2.5", STUB_PER_TASK="1")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.max_concurrency(track), 1)
@@ -347,9 +355,9 @@ class TKRunRunTests(unittest.TestCase):
 
     def test_job_merge_conflict_keeps_branch_and_reopens_task(self):
         s = self.parallel_scratch([["a/"], ["b/"]])
-        track = s.root.parent / "track.log"
+        track = s.root.parent / "track"
         # both tasks write work.txt with different content: the second merge conflicts
-        code, out = s.run("done", "--hours", "1", "--jobs", "2", STUB_TRACK=str(track), STUB_SLEEP="2.5")
+        code, out = s.run("done", "--hours", "1", "--jobs", "2", STUB_TRACK=str(track), STUB_MEET="2")
         self.assertIn("MERGE CONFLICT", out)
         statuses = sorted(s.status(t) for t in ("1.1", "1.2"))
         self.assertEqual(statuses, ["done", "pending"])
@@ -357,8 +365,8 @@ class TKRunRunTests(unittest.TestCase):
 
     def test_a_rerun_leaves_a_kept_conflict_alone_and_uses_the_next_name(self):
         s = self.parallel_scratch([["a/"], ["b/"]])
-        track = s.root.parent / "track.log"
-        s.run("done", "--hours", "1", "--jobs", "2", STUB_TRACK=str(track), STUB_SLEEP="2.5")
+        track = s.root.parent / "track"
+        s.run("done", "--hours", "1", "--jobs", "2", STUB_TRACK=str(track), STUB_MEET="2")
         tid = next(t for t in ("1.1", "1.2") if s.status(t) == "pending")
         kept = s.work.parent / f"{s.work.name}-{tid}"
         tip = _git(s.root, "rev-parse", f"{s.branch}-{tid}")
@@ -439,8 +447,8 @@ class TKRunRunTests(unittest.TestCase):
         s.set_config({"gate": [{"cmd": [sys.executable, "-c", "pass"]}],
                       "review": {"enabled": False},
                       "merge_resolve": {"work.txt": [sys.executable, "-c", regen]}})
-        track = s.root.parent / "track.log"
-        code, out = s.run("done", "--hours", "1", "--jobs", "2", STUB_TRACK=str(track), STUB_SLEEP="2.5")
+        track = s.root.parent / "track"
+        code, out = s.run("done", "--hours", "1", "--jobs", "2", STUB_TRACK=str(track), STUB_MEET="2")
         self.assertNotIn("MERGE CONFLICT", out)
         self.assertIn("regenerated work.txt", out)
         self.assertEqual(sorted(s.status(t) for t in ("1.1", "1.2")), ["done", "done"])
@@ -483,8 +491,8 @@ class TKRunRunTests(unittest.TestCase):
         s = self.parallel_scratch([["a/"], ["b/"]])
         s.set_config({"gate": [{"cmd": [sys.executable, "-c", "pass"]}],
                       "review": {"enabled": False}, "parallel": {"jobs": 2}})
-        track = s.root.parent / "track.log"
-        s.run("done", "--hours", "1", STUB_TRACK=str(track), STUB_SLEEP="2.5", STUB_PER_TASK="1")
+        track = s.root.parent / "track"
+        s.run("done", "--hours", "1", STUB_TRACK=str(track), STUB_MEET="2", STUB_PER_TASK="1")
         self.assertEqual(self.max_concurrency(track), 2)
 
     def test_ctrl_c_is_logged_as_interrupted_not_no_more_tasks(self):

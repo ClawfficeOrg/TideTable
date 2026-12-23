@@ -295,37 +295,10 @@ What changed in one long dogfooding session driving Swaygent with
   editing different functions in one file might be fine, and it cannot see a
   file a task forgot to declare.
 - The event log has no rotation or compaction.
-- `test_jobs_serialise_tasks_with_overlapping_or_missing_touches` is flaky: it
-  failed roughly one run in five of the full suite under load, while passing in
-  isolation and in ten full-suite runs on `main`. Timing-sensitive (the stub
-  agent sleeps 2.5s and the tasks must serialise on overlapping `touches`); the
-  parallel scheduler or the test's timing assumption needs the real fix.
-  - Investigated 2026-10-14 and **not reproduced**: 8 solo runs, 6 concurrent,
-    12 x the four `--jobs` tests, 5 full suites - all clean. The scheduler logic
-    (`run_parallel` + `next_compatible`, `tidetable/tkrun.py`) was traced by hand
-    and could not be made to place two overlapping tasks in `inflight` together:
-    an empty-`touches` task returns `None` while anything runs, and overlapping
-    `touches` are skipped via `touches_overlap`. Jobs share the parent worktree's
-    `todo.json` (`make_job` does a shallow `copy.copy`, so `job.todo` still points
-    at the parent path), so `start`/`done` claims are visible to the parent's
-    `ready` call.
-  - The only failure seen under CPU saturation was a **different** test,
-    `test_missing_or_wrong_token_is_a_clean_failure` (got `unauthorized` from a
-    real hub). That is environment bleed (`TIDETABLE_SERVER` / `TIDETABLE_TOKEN`
-    leaking into the test run) - see the Windows/Git-Bash note above - **not**
-    this flake. The very first "reproduction" attempt was the same trap: the hub
-    hijacked the run (`hub ... project '...todo.json' not reachable`).
-  - Honest read: no evidence of a scheduler concurrency bug. The flake is either
-    (a) the test's timing assumption - it infers scheduler behaviour from
-    wall-clock timestamps written by sleeping subprocesses, which is inherently
-    racy under load - or (b) an environmental hiccup (`s`/`e` line outside the
-    measured window, or a stray extra stub invocation writing to the track file).
-    Neither was confirmed.
-  - Fix direction (not applied): assert the **scheduler's decisions**, not
-    wall-clock. Have the stub take an OS-level exclusive lock (or an `O_EXCL`
-    "running" marker file) per task so a second concurrent start fails at once,
-    or expose dispatch order from `run_parallel` (e.g. `START` log lines) and
-    assert the sequence, keeping the timestamp check as a smoke test only.
+- The `--jobs` tests used to compare wall-clock timestamps written by sleeping stub
+  agents, and failed now and then on a busy machine. Since 2026-12-22 the stubs wait
+  for each other (`STUB_MEET`) and count who is running, so load cannot fail them. If
+  one fails now, suspect the scheduler (`run_parallel`, `next_compatible`).
 - The leased-lane reader has no booking and no renewal: if a provider changes its
   reservations API shape, `lane_window` silently sees no window and every task
   falls back. There is no test against a live API, only a stub.
