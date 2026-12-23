@@ -237,6 +237,20 @@ class StreamScopeTest(unittest.TestCase):
             self.assertEqual(serve.stream_scope(headers, None, registry, db),
                              (None, True))
 
+    def test_a_star_project_opens_nothing_and_cannot_be_minted(self):
+        with TemporaryDirectory() as tmp:
+            headers, registry, db = self._token(tmp, ["a"], ["*"])
+            with self.assertRaises(ValueError):
+                tokens.mint_token(db, ["*"], ["read"])
+            conn = sqlite3.connect(db)  # one written by hand, or by an older version
+            conn.execute("UPDATE machine_tokens SET slugs = ?", ('["*"]',))
+            conn.commit()
+            conn.close()
+            self.assertEqual(serve.allowed_slugs(headers, registry, db), ["*"])
+            self.assertEqual(serve.stream_scope(headers, ["a"], registry, db), (None, True))
+            self.assertEqual(serve.stream_scope(headers, None, registry, db), (["*"], False))
+            self.assertEqual(serve.resolve_stream_slugs(["*"], registry), [])
+
     def test_star_scope_may_stream(self):
         with TemporaryDirectory() as tmp:
             headers, registry, db = self._token(tmp, ["a"], ["*"])

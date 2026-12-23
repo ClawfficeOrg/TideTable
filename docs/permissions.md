@@ -21,8 +21,8 @@ through a todo file on a throwaway worktree branch with no one watching. Two
 things change because of that:
 
 - **The runner owns history and state.** It commits, and it is the only writer of
-  TideTable state. It never merges, pushes, or touches the base branch; the agent
-  it spawns is not allowed to either.
+  TideTable state. It never merges or touches the base branch, and it pushes the
+  run branch only when `push` is set; the agent it spawns may do none of these.
 - **The permission model is stricter.** `tkrun run` builds the agent's
   environment and permission lists itself. There is no flag that turns an
   attended session unattended; `tkrun` is the unattended entry point.

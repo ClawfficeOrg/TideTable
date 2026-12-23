@@ -68,7 +68,7 @@ type SidebarPayload = {
   run?: RunState | null;
 };
 
-const DEFAULT_TODO = path.join("docs", "todo-sidebars.json");
+const DEFAULT_TODO = path.join("docs", "todo.json");
 const CLI_TIMEOUT_MS = 3000;
 
 /** Resolve the todo file: explicit option, else $TIDETABLE_TODO, else default under the session directory. */

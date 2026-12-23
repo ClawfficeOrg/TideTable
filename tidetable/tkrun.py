@@ -6,7 +6,8 @@ Works through a todo file one task at a time on a throwaway branch
 runs the agent the task's tier resolves to (anthropic -> `claude -p`,
 opencode-go -> `opencode run`), then the *runner* — not the agent — runs the
 repo's gate commands, asks a read-only reviewer, commits, and closes the task.
-It never touches the base branch, never pushes, never tags.
+It never touches the base branch and never tags. It pushes only when the config sets
+`push`, and then only the run branch.
 
 Everything repo-specific lives in `<repo>/.tidetable/tkrun.json`
 (`tidetable tkrun init` writes a starter from the detected stack).
@@ -165,7 +166,7 @@ DEFAULTS: dict = {
     # opencode.json for the call; set it for any command that is really `opencode run`,
     # otherwise the user's own opencode config decides what the agent may do.
     "agent_commands": {},
-    # Push the run branch (never the base branch) to `origin` when the run ends.
+    # Push the run branch (never the base branch) to `origin` when the run ends, however it ends.
     "push": False,
     "agent_env_drop": [],          # extra env var names (fnmatch) to hide from the agent
     # Cleanup crew: when the gate fails, a repair agent gets the gate output and the working

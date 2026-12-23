@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`"*"` is no longer accepted as a project name in a machine token.** Such a token could list every project and stream every event, yet was refused everywhere else. It could not be made through the hub or `mint-token`. `"*"` still works as a scope; use `TK_API_TOKEN` for access to all projects.
+- **The opencode sidebar reads `docs/todo.json` by default.** It still looked for `docs/todo-sidebars.json`, which no longer exists.
+- **The docs no longer say `tkrun` never pushes.** It pushes its own run branch, never the base branch, when the config sets `push` (off by default).
 - **`ready --disjoint` and `tkrun --jobs` no longer miss overlaps that are spelled differently.** `Src/a.py` and `src/a.py`, `src/x/../a.py` and `src/a.py`, `.` and any path, or `src/*.py` and `src/a.py` counted as separate, so two agents could be sent to one file. `[` stays an ordinary character. Both commands now share one rule.
 - **A token for one project can no longer change another project's agent presence.** The hub kept one row per agent id, so a heartbeat, `start`, `done` or `reset` under a name used in another project took over that row. There is now one row per agent and project. `sessions.db` is rebuilt on the first write after the upgrade; an older hub cannot write to it afterwards, so delete the file if you go back. A Postgres projection needs `deploy/migrations/002_sessions_key.sql`.
 - **Sending a token over plain `http://` now warns** on stderr, in the CLI, `mint-token`, `register-project`, `tkrun` and the TUI. This machine is exempt, and `TIDETABLE_ALLOW_HTTP=1` turns it off for a trusted network.

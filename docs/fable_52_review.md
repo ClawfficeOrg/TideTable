@@ -2,10 +2,9 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1–M17, L2–L6, L8–L14 are fixed,
+**Status (2026-12-22):** H1, H2, H3, M1–M17, L1–L15 are fixed,
 each marked below with its helper and test. The two AGENTS.md notes under Check results are
-fixed too. Every item in the suggested order is done; only the other Low
-items are open.
+fixed too. No finding is open.
 
 ## Scope and method
 
@@ -275,6 +274,8 @@ its task stays queued, in the same round (last `look_defer` time), with the same
 - **L1. `tkrun` can push.** `tkrun.py:2074-2075` pushes the run branch when `push` is
   configured, in the `finally`, so also after an abort. AGENTS.md and the module docstring
   say it never pushes. Opt-in and never the base branch; the rule or the feature should move.
+  *Settled 2026-12-22: the feature stays, and AGENTS.md, the docstring and the docs now state
+  it. Test: `test_push_option_publishes_the_run_branch_only`.*
 - **L2. A same-day rerun discards kept work.** `tkrun.py:1861-1864` force-removes a leftover
   job worktree and resets its branch with `-B`, including one kept after a merge conflict
   "for you".
@@ -304,6 +305,8 @@ its task stays queued, in the same round (last `look_defer` time), with the same
 - **L7. `"*"` as a slug is half-supported.** `allowed_slugs` treats it as full access
   (`serve.py:167`); `bearer_auth` does not (`serve.py:136`). Unreachable through the hub
   mint, which checks slugs against the registry.
+  *Fixed 2026-12-22: no longer supported anywhere, and `mint_token` refuses it. Test:
+  `test_a_star_project_opens_nothing_and_cannot_be_minted`.*
 - **L8. Path overlap is purely textual.** `cli.py:232-250`: no case folding (Windows), no
   `..` or `//` normalisation, globs compared as literal strings. Partly in Known Gaps.
   *Fixed 2026-12-22: `cli.paths_conflict`, now also used by `tkrun.touches_overlap`.
@@ -336,6 +339,8 @@ its task stays queued, in the same round (last `look_defer` time), with the same
   Actions is enabled for the repository; it was off on this date.*
 - **L15. Orphaned event logs are tracked.** `docs/todo-sidebars.json.events.jsonl`,
   `todo-tui.json.events.jsonl` and `todo-vps-hub.json.events.jsonl` have no todo file.
+  *Fixed 2026-12-22: removed. `329d552` had merged their todo files into `docs/todo.json`; to
+  read one, `git show be0999a:docs/todo-tui.json.events.jsonl`.*
 
 ## Found sound
 

@@ -432,7 +432,8 @@ TIDETABLE_TODO=docs/todo-v7.json tidetable sidebar --json
 `tidetable tkrun run <file>` (`overnight` is a kept alias) works through a
 todo file unattended, one task at a time, inside a **git worktree** on a
 throwaway branch `tkrun/<date>`. Your own checkout is never edited, and the
-branch is never merged, pushed, or tagged — you review it in the morning. Per
+branch is never merged or tagged, and pushed only if the config sets `push`. You
+review it in the morning. Per
 task: claim, run the tier's agent headless, run *your* gate commands, read-only
 review, commit, `done`. Usage limits are slept through; failures park as stashes;
 two consecutive failures end the run.

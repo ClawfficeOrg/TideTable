@@ -121,6 +121,8 @@ def mint_token(
     clean_scopes = [str(s).strip() for s in (scopes or []) if str(s).strip()]
     if not clean_slugs:
         raise ValueError("slugs is required (at least one project slug)")
+    if "*" in clean_slugs:
+        raise ValueError("a machine token names its projects; '*' works as a scope only")
     if not clean_scopes:
         raise ValueError("scopes is required (e.g. ['read'] or ['read', 'write'])")
     prefix = secrets.token_hex(4)

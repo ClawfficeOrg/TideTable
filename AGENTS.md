@@ -166,7 +166,8 @@ do not build logic around specific ones.
 has to. That is
 allowed in exactly that module: it never imports an SDK or reads an API key
 (the CLIs own auth), `cli.py` only registers its subparser, and no scheduling
-logic may depend on it. It must never touch the base branch, push, or tag; the
+logic may depend on it. It must never touch the base branch or tag, and it
+pushes only the run branch, only when the repo's config sets `push`; the
 runner, not the agent, owns git history and tidetable state. Everything
 repo-specific belongs in `<repo>/.tidetable/tkrun.json`, never in code.
 

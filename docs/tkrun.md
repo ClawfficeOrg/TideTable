@@ -5,7 +5,8 @@ works through a todo file unattended, one task at a time, inside a **git
 worktree** on a throwaway branch `tkrun/<date>` cut from the base branch.
 Your own checkout is never edited (dirty, on another branch, open in an editor:
 all fine), and the branch is never merged: you review and merge it in the
-morning. It commits, but never pushes, tags, or touches the base branch.
+morning. It commits, but never tags or touches the base branch, and it pushes the run
+branch only if you set `push`.
 
 ## Any repo, three steps
 
@@ -126,7 +127,7 @@ All keys optional; unknown keys are an error.
 | `agent_commands` | `{provider: {cmd: [... "{model}" "{prompt}"], stdin: bool, opencode_permissions: bool}}` for other CLIs. Set `opencode_permissions` when the command is really `opencode run`: the runner then writes its shell allow/deny lists to a temporary `opencode.json` for the call. Without it the user's own opencode config decides what the agent may run |
 | `opencode_extra` | merged over the generated `opencode.json`. The generated file only restricts bash and edit; MCP servers from your global opencode config stay reachable, so disable the ones an agent should not use, e.g. `{"mcp": {"blender": {"enabled": false}}}` |
 | `adjudicator` | `{enabled, min_confidence, timeout_seconds, endpoint_env, key_env, model_env, instructions, criteria}`. With `enabled`, a command on neither the allow nor the deny list goes to a decision model (clef on a Jev endpoint); see below and `docs/permissions.md`. Credentials are env-only. `--adjudicate`/`--no-adjudicate` overrides `enabled` per run |
-| `push` | `true` pushes the run branch (never the base branch) to `origin` when the run ends. Default `false`; the agent itself is never allowed to push |
+| `push` | `true` pushes the run branch (never the base branch) to `origin` when the run ends, also when it is stopped or aborts. Default `false`; the agent itself is never allowed to push |
 | `repair` | the cleanup crew: `{"enabled": true, "attempts": 2, "model": ""}`. When a task's gate fails, a repair agent gets the gate output and the working tree and fixes it in place (any file, not only the task's), then the gate re-runs. The same crew takes a task whose agent reported FAILED, timed out, printed no result line, or said DONE with nothing changed, and finishes it from the partial work; after `attempts` failed repairs the task is parked as before. `model` is `provider/model`, empty = the task's own agent (set a stronger one here). Only failures that survive repair count toward `max_consecutive_failures` |
 | `merge_resolve` | map of repo-relative path → regenerate command (list). When a parallel job's merge conflicts only in these paths, the runner keeps the run branch's copy, runs the command in the run worktree, and commits the merge. Default `{"Cargo.lock": ["cargo", "update", "--workspace"]}`; any other conflicted path still fails the job and keeps its branch |
 | `agent_env_drop` | extra environment variable names (fnmatch patterns) to hide from the agent. The runner's own `TIDETABLE_TOKEN`, `TIDETABLE_SERVER`, `TASKERKEEPER_TOKEN` and `TK_API_TOKEN`, the decision-model variables (`TIDETABLE_DECISION_*` and the `adjudicator.*_env` names) and the lanes' variables are always hidden, from gate steps too; see Leased lanes for the one exception |

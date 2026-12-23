@@ -177,8 +177,6 @@ def allowed_slugs(headers: Mapping[str, str], registry: str = DEFAULT_REGISTRY,
     if verified is None:
         return None
     slugs, _ = verified
-    if "*" in slugs:
-        return None
     return list(slugs)
 
 
@@ -207,8 +205,6 @@ def stream_scope(headers: Mapping[str, str], wanted: list[str] | None,
     slugs, scopes = verified
     if "read" not in scopes and "*" not in scopes:
         return None, True
-    if "*" in slugs:
-        return wanted, False
     if wanted is None:
         return list(slugs), False
     if any(s not in slugs for s in wanted):
