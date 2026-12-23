@@ -17,6 +17,7 @@ const USAGE: &str = "usage: tidetable-tui [TODO_FILE | SLUG] [--mode auto|standa
                      \x20                   [--read-only] [--owner NAME] [--server URL] [--token TOKEN] [--local]\n\
                      hub: with --server (or $TIDETABLE_SERVER) the argument is the project slug,\n\
                      else $TIDETABLE_PROJECT, then .tidetable/config.json \"slug\", then a picker;\n\
+                     an existing TODO_FILE wins over $TIDETABLE_SERVER, not over --server;\n\
                      prefer $TIDETABLE_TOKEN over --token, which shows up in process listings";
 
 struct Args {
@@ -171,11 +172,12 @@ fn main() {
         eprintln!("{w}");
     }
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-    let server = if args.local {
-        None
-    } else {
-        args.server.clone().or_else(|| env("TIDETABLE_SERVER"))
-    };
+    let server = tidetable_tui::slug::server(
+        args.local,
+        args.server.clone(),
+        env("TIDETABLE_SERVER"),
+        args.file.as_deref(),
+    );
     let token = args.token.clone().or_else(|| env("TIDETABLE_TOKEN"));
 
     let owner = Some(tidetable_tui::source::default_owner(args.owner.clone()));
@@ -214,8 +216,11 @@ fn main() {
         app.load = Load::PickProjects(projects);
     }
 
-    // ratatui::init installs a panic hook that restores the terminal.
+    // ratatui::init installs a panic hook that restores the terminal, all but the mouse.
     let mut terminal = ratatui::init();
+    tidetable_tui::before_panic(|| {
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
+    });
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture);
     let _ = terminal.draw(|f| draw(f, &mut app));
     let mut refresher = Refresher::new(hub, Instant::now());

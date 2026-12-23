@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tidetable tui todo.json` opens that file even with `TIDETABLE_SERVER` exported.** The path was sent to the hub as a project slug. An exported server now yields to an existing file, as it does for the CLI; `--server` still wins.
+- **A TUI action always goes to the todo file on screen.** Without a file argument the TUI searched again on every call, so a `todo*.json` that appeared later could receive the action. The file found first is now kept until it is gone.
+- **Clicks no longer pass through the TUI's toast and connection label.** They selected the row underneath.
+- **The TUI's project picker scrolls**, with the keys or the wheel, and `Ctrl+C` quits from it and from a confirm box.
+- **A crash in the TUI no longer leaves mouse reporting on in the terminal.**
+- **TUI error messages no longer start with `auth401:` or `auth403:`** when a hub refuses an action or the project list.
 - **A same-day `tkrun` rerun no longer discards kept work.** A parallel job's worktree kept after a merge conflict or crash was force-removed, and its branch reset, when the task ran again. The old worktree and branch are now left alone; the new job uses the next free name (`tkrun/<date>-<id>-2`) and logs where the earlier work is.
 - **CI now checks `tui/` and `web/`.** Formatting, clippy and the tests for the TUI on Linux and Windows, and the build and `svelte-check` for the dashboard. Only the Python suite ran before.
 - **A slow hub or a stuck CLI no longer freezes the TUI.** Reads and actions run on their own thread, so keys, and `q`, always work. The footer shows an action or a slow refresh that is still waiting. Quitting before a confirmed action is answered takes a second `q`.

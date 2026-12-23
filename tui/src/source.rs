@@ -304,6 +304,9 @@ pub struct LocalSource<R: Runner> {
     runner: R,
     base: PathBuf,
     todo: Option<PathBuf>,
+    /// The file the search found for the snapshot on screen. Actions go to it, and it stays
+    /// until it is gone, so a todo file that appears later cannot take its place.
+    found: Option<PathBuf>,
     owner: Option<String>,
 }
 
@@ -313,6 +316,7 @@ impl<R: Runner> LocalSource<R> {
             runner,
             base,
             todo: None,
+            found: None,
             owner: None,
         }
     }
@@ -344,7 +348,9 @@ impl<R: Runner> LocalSource<R> {
 
 impl<R: Runner> Source for LocalSource<R> {
     fn act(&mut self, action: &Action) -> Result<String, String> {
-        let todo = match &self.todo {
+        // Never a fresh search once something is on screen, even if that file is gone: the
+        // CLI then says so, instead of the action landing on another file.
+        let todo = match self.todo.as_ref().or(self.found.as_ref()) {
             Some(t) => t.clone(),
             None => resolve_todo(&self.base).map_err(|e| e.to_string())?,
         };
@@ -355,7 +361,8 @@ impl<R: Runner> Source for LocalSource<R> {
     }
 
     fn snapshot(&mut self) -> Result<Snapshot, SourceError> {
-        let todo = match &self.todo {
+        let found = self.found.as_ref().filter(|f| f.is_file());
+        let todo = match self.todo.as_ref().or(found) {
             Some(t) => t.clone(),
             None => resolve_todo(&self.base)?,
         };
@@ -369,6 +376,7 @@ impl<R: Runner> Source for LocalSource<R> {
         snap.disjoint = ids_of(disjoint.get("ready"));
         snap.changelog = changelog_of(&history);
         snap.deferred_at = deferred_at_of(&history);
+        self.found = Some(todo);
         Ok(snap)
     }
 }
@@ -625,6 +633,44 @@ mod tests {
             .snapshot()
             .expect("exit 1 with JSON must not fail the snapshot");
         assert!(snap.ready.is_empty());
+    }
+
+    #[test]
+    fn an_action_goes_to_the_file_on_screen_not_to_one_that_appeared_since() {
+        let base = tmp("pinned");
+        let docs = base.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        let shown = docs.join("todo-x.json");
+        std::fs::write(&shown, "{}").unwrap();
+        let fake = Fake {
+            calls: RefCell::new(vec![]),
+        };
+        let mut src = LocalSource::new(fake, base.clone());
+        assert_eq!(
+            src.snapshot().unwrap().todo_file,
+            shown.to_string_lossy().into_owned()
+        );
+
+        // Two more: one in a folder that is searched first or last, one beside it.
+        for d in TODO_SEARCH_DIRS {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+            std::fs::write(base.join(d).join("todo-new.json"), "{}").unwrap();
+        }
+        let target = |src: &mut LocalSource<Fake>| {
+            let _ = src.act(&Action::Start { id: "1.4".into() });
+            src.runner.calls.borrow().last().unwrap()[2].clone()
+        };
+        assert_eq!(target(&mut src), shown.to_string_lossy());
+        assert_eq!(src.snapshot().unwrap().todo_file, shown.to_string_lossy());
+
+        // Gone: the action still names it, and the next refresh searches again.
+        std::fs::remove_file(&shown).unwrap();
+        assert_eq!(target(&mut src), shown.to_string_lossy());
+        assert_ne!(
+            src.snapshot().map(|s| s.todo_file).unwrap_or_default(),
+            shown.to_string_lossy()
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::Terminal;
 use tidetable_tui::app::{App, Hit, Load, Mode, ModeArg, Tab};
@@ -223,6 +224,85 @@ fn project_picker_lists_slugs_and_opens_the_chosen_one() {
     a.on_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
     a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(a.chosen_slug.as_deref(), Some("beta"));
+}
+
+#[test]
+fn long_project_picker_scrolls_and_ctrl_c_leaves_it() {
+    let mut a = app(ModeArg::Standard);
+    let many = (0..40).map(|i| (format!("proj-{i:02}"), format!("Name {i}")));
+    a.load = Load::PickProjects(many.collect());
+    for (w, h, mode) in [
+        (80, 20, ModeArg::Standard),
+        (40, 24, ModeArg::Side),
+        (100, 8, ModeArg::Bottom),
+    ] {
+        a.mode_arg = mode;
+        a.pick_sel = 0;
+        let (_, text) = render(&mut a, w, h);
+        assert!(text.contains("► proj-00"), "{text}");
+        for _ in 0..50 {
+            a.on_key(key(KeyCode::Down));
+        }
+        let (_, text) = render(&mut a, w, h);
+        assert!(text.contains("► proj-39"), "{text}");
+        assert!(!text.contains("proj-00"), "{text}");
+    }
+    let before = a.selected_index(Tab::Now);
+    a.on_mouse(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: 5,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!((a.pick_sel, a.selected_index(Tab::Now)), (38, before));
+
+    a.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(a.quit);
+}
+
+#[test]
+fn a_toast_or_connection_label_takes_the_click_over_a_row() {
+    for mode in [ModeArg::Side, ModeArg::Bottom] {
+        let mut a = app(mode);
+        a.tab = Tab::Done;
+        a.snap.done = (0..60)
+            .map(|i| TaskRef {
+                id: format!("9.{i}"),
+                title: format!("task number {i}"),
+            })
+            .collect();
+        let (w, h) = if mode == ModeArg::Side {
+            (40, 24)
+        } else {
+            (100, 10)
+        };
+        let bottom = click(w - 4, h - 1);
+
+        let labels: [fn(&mut App); 3] = [
+            |a| a.toast = Some(("refused".into(), true)),
+            |a| a.conn = Conn::Offline { retry_in: 4 },
+            |a| a.waiting = Some("done 1.1 · waiting 3s".into()),
+        ];
+        for show in labels {
+            (a.toast, a.conn, a.waiting) = (None, Conn::Local, None);
+            show(&mut a);
+            let _ = render(&mut a, w, h);
+            // The label is over whatever the layout has there: put a row under it.
+            a.hits.insert(0, (Rect::new(0, h - 1, w, 1), Hit::Row(7)));
+            a.set_sel(0);
+            a.on_mouse(bottom);
+            assert_eq!(a.selected_index(Tab::Done), 0, "{mode:?}");
+        }
+        (a.toast, a.conn, a.waiting) = (None, Conn::Local, None);
+        let _ = render(&mut a, w, h);
+        a.hits.insert(0, (Rect::new(0, h - 1, w, 1), Hit::Row(7)));
+        a.on_mouse(bottom);
+        assert_eq!(
+            a.selected_index(Tab::Done),
+            7,
+            "{mode:?}: no label, no cover"
+        );
+    }
 }
 
 #[test]

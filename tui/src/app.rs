@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 use tui_input::backend::crossterm::EventHandler;
 
@@ -150,6 +150,8 @@ pub enum Hit {
     Tab(Tab),
     /// Index into the selectable entries of the current tab.
     Row(usize),
+    /// Something drawn over the layout (toast, connection label): it takes the click.
+    Cover,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,7 +176,7 @@ pub struct App {
     /// First visible line per tab.
     pub scroll: HashMap<Tab, usize>,
     pub ticks: Ticks,
-    /// Hit rectangles stored by the last render, for mouse hit-testing.
+    /// Hit rectangles stored by the last render in drawing order: the last match is on top.
     pub hits: Vec<(Rect, Hit)>,
     pub now_epoch: i64,
     pub quit: bool,
@@ -300,7 +302,7 @@ impl App {
             .iter()
             .filter_map(|(r, h)| match h {
                 Hit::Row(i) => ids.get(*i).map(|id| (*r, id.clone())),
-                Hit::Tab(_) => None,
+                Hit::Tab(_) | Hit::Cover => None,
             })
             .collect()
     }
@@ -436,6 +438,11 @@ impl App {
     }
 
     pub fn move_sel(&mut self, by: isize) {
+        if let Load::PickProjects(projects) = &self.load {
+            let last = projects.len().saturating_sub(1);
+            self.pick_sel = self.pick_sel.saturating_add_signed(by).min(last);
+            return;
+        }
         let n = self.selectable_count(self.tab) as isize;
         if n == 0 {
             return;
@@ -603,16 +610,20 @@ impl App {
     }
 
     pub fn on_key(&mut self, k: KeyEvent) {
+        // Before the dialog and the pickers: Ctrl+C leaves from anywhere.
+        if (k.code, k.modifiers) == (KeyCode::Char('c'), KeyModifiers::CONTROL) {
+            self.quit = true;
+            return;
+        }
         if self.dialog.is_some() {
             self.on_dialog_key(k);
             return;
         }
         self.toast = None;
         if let Load::PickProjects(projects) = &self.load {
-            let last = projects.len().saturating_sub(1);
             match k.code {
-                KeyCode::Char('j') | KeyCode::Down => self.pick_sel = (self.pick_sel + 1).min(last),
-                KeyCode::Char('k') | KeyCode::Up => self.pick_sel = self.pick_sel.saturating_sub(1),
+                KeyCode::Char('j') | KeyCode::Down => self.move_sel(1),
+                KeyCode::Char('k') | KeyCode::Up => self.move_sel(-1),
                 KeyCode::Enter => {
                     if let Some((slug, _)) = projects.get(self.pick_sel) {
                         self.chosen_slug = Some(slug.clone());
@@ -633,7 +644,6 @@ impl App {
             return;
         }
         match (k.code, k.modifiers) {
-            (KeyCode::Char('c'), KeyModifiers::CONTROL) => self.quit = true,
             (KeyCode::Char('q'), _) | (KeyCode::Esc, _) => self.ask_quit(),
             (KeyCode::Char('j'), _) | (KeyCode::Down, _) => self.move_sel(1),
             (KeyCode::Char('k'), _) | (KeyCode::Up, _) => self.move_sel(-1),
@@ -668,29 +678,17 @@ impl App {
             MouseEventKind::ScrollDown => self.move_sel(1),
             MouseEventKind::ScrollUp => self.move_sel(-1),
             MouseEventKind::Down(MouseButton::Left) => {
-                if self.dialog.is_none()
-                    && self.divider.is_some_and(|d| {
-                        let g = d.grab;
-                        m.column >= g.x
-                            && m.column < g.x + g.width
-                            && m.row >= g.y
-                            && m.row < g.y + g.height
-                    })
-                {
-                    self.dragging = true;
-                    return;
-                }
+                let at = Position::new(m.column, m.row);
                 let hit = self
                     .hits
                     .iter()
-                    .find(|(r, _)| {
-                        m.column >= r.x
-                            && m.column < r.x + r.width
-                            && m.row >= r.y
-                            && m.row < r.y + r.height
-                    })
+                    .rev()
+                    .find(|(r, _)| r.contains(at))
                     .map(|(_, h)| *h);
                 match hit {
+                    Some(Hit::Cover) => {}
+                    // The divider sits over the edge of the list.
+                    _ if self.divider.is_some_and(|d| d.grab.contains(at)) => self.dragging = true,
                     Some(Hit::Tab(t)) => self.tab = t,
                     Some(Hit::Row(i)) => self.set_sel(i),
                     None => {}

@@ -7,8 +7,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-    Tabs, Wrap,
+    Block, BorderType, Clear, List, ListState, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
+    ScrollbarState, Tabs, Wrap,
 };
 use ratatui::Frame;
 
@@ -109,13 +109,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 /// Offline, denied and waiting must show in every mode, so they own the bottom row's right edge.
-fn draw_offline(f: &mut Frame, app: &App, area: Rect) {
+fn draw_offline(f: &mut Frame, app: &mut App, area: Rect) {
     let Some((st, text)) = app.conn_label() else {
         return;
     };
     let label = format!(" {} {text} ", st.icon());
     let w = (label.chars().count() as u16).min(area.width);
     let row = Rect::new(area.x + area.width - w, area.y + area.height - 1, w, 1);
+    app.hits.push((row, Hit::Cover));
     f.render_widget(
         Paragraph::new(Span::styled(
             trunc(&label, w as usize),
@@ -127,9 +128,10 @@ fn draw_offline(f: &mut Frame, app: &App, area: Rect) {
 }
 
 /// The last action's result over the bottom row; a refusal keeps the CLI's own words.
-fn draw_toast(f: &mut Frame, app: &App, area: Rect) {
+fn draw_toast(f: &mut Frame, app: &mut App, area: Rect) {
     let Some((msg, err)) = &app.toast else { return };
     let row = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
+    app.hits.push((row, Hit::Cover));
     let st = if *err { Status::Blocked } else { Status::Done };
     let text = trunc(
         &format!("{} {}", st.icon(), msg.replace('\n', " ")),
@@ -419,6 +421,53 @@ fn empty_copy(tab: Tab) -> &'static str {
     }
 }
 
+/// The hub project picker. ratatui's `List` scrolls to keep the selected row in view.
+fn draw_projects(f: &mut Frame, app: &App, projects: &[(String, String)], area: Rect) {
+    // A pane too short for the title and the hint shows the projects alone.
+    let chrome = if area.height >= 6 { 2 } else { 0 };
+    let [title, list, hint] = Layout::vertical([
+        Constraint::Length(chrome),
+        Constraint::Max(projects.len() as u16),
+        Constraint::Length(chrome),
+    ])
+    .areas(
+        Block::new()
+            .padding(Padding::new(2, 2, chrome / 2, 0))
+            .inner(area),
+    );
+    f.render_widget(
+        Paragraph::new(Span::styled("Choose a project", app.theme.strong())),
+        title,
+    );
+    let rows = projects.iter().map(|(slug, name)| {
+        Line::from(vec![
+            Span::styled(format!("{slug} "), app.theme.accent_style()),
+            Span::styled(name.clone(), app.theme.base()),
+        ])
+    });
+    let mut state = ListState::default().with_selected(Some(app.pick_sel));
+    f.render_stateful_widget(
+        List::new(rows).highlight_symbol(Span::styled("► ", app.theme.accent_style())),
+        list,
+        &mut state,
+    );
+    let count = if projects.len() > list.height as usize {
+        format!(" {}/{}", app.pick_sel + 1, projects.len())
+    } else {
+        String::new()
+    };
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::from(""),
+            Line::from(Span::styled(
+                format!("j/k or arrows to move, Enter to open.{count}"),
+                app.theme.dim(),
+            )),
+        ]),
+        hint,
+    );
+}
+
 fn draw_state(f: &mut Frame, app: &App, area: Rect) {
     let (head, body, style) = match &app.load {
         Load::Loading => (
@@ -456,37 +505,23 @@ fn draw_state(f: &mut Frame, app: &App, area: Rect) {
             );
             return;
         }
-        Load::PickProjects(projects) => {
-            let mut lines = vec![Line::from(Span::styled(
-                "Choose a project",
-                app.theme.strong(),
-            ))];
-            lines.push(Line::from(""));
-            if projects.is_empty() {
-                lines.push(Line::from(Span::styled(
+        Load::PickProjects(projects) if !projects.is_empty() => {
+            draw_projects(f, app, projects, area);
+            return;
+        }
+        Load::PickProjects(_) => {
+            let lines = vec![
+                Line::from(Span::styled("Choose a project", app.theme.strong())),
+                Line::from(""),
+                Line::from(Span::styled(
                     "This token can see no projects on the hub.",
                     app.theme.base(),
-                )));
-                lines.push(Line::from(Span::styled(
+                )),
+                Line::from(Span::styled(
                     "Ask for a token scoped to a project, or pass its slug on the command line.",
                     app.theme.dim(),
-                )));
-            } else {
-                for (i, (slug, name)) in projects.iter().enumerate() {
-                    let selected = i == app.pick_sel;
-                    let marker = if selected { "► " } else { "  " };
-                    lines.push(Line::from(vec![
-                        Span::styled(marker, app.theme.accent_style()),
-                        Span::styled(format!("{slug} "), app.theme.accent_style()),
-                        Span::styled(name.clone(), app.theme.base()),
-                    ]));
-                }
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(
-                    "j/k or arrows to move, Enter to open.",
-                    app.theme.dim(),
-                )));
-            }
+                )),
+            ];
             f.render_widget(
                 Paragraph::new(lines).block(Block::new().padding(Padding::new(2, 2, 1, 0))),
                 area,

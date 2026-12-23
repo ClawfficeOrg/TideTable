@@ -181,7 +181,7 @@ impl Http for UreqHttp {
 /// The hub already drops slugs a scoped token cannot see; the TUI
 /// only turns the payload into picker rows.
 pub fn list_projects<H: Http>(http: &H) -> Result<Vec<(String, String)>, String> {
-    let payload = http.get("/api/projects")?;
+    let payload = http.get("/api/projects").map_err(plain)?;
     let rows = payload
         .get("projects")
         .and_then(Value::as_array)
@@ -225,6 +225,17 @@ fn hub_error(message: String) -> SourceError {
         };
     }
     SourceError::Cli(message)
+}
+
+/// The same error for a person: without the auth prefix, which is only for this module.
+fn plain(message: String) -> String {
+    match message
+        .strip_prefix(AUTH_401)
+        .or_else(|| message.strip_prefix(AUTH_403))
+    {
+        Some(rest) => rest.trim().to_string(),
+        None => message,
+    }
 }
 
 pub struct HubSource<H: Http> {
@@ -291,6 +302,13 @@ impl<H: Http> Source for HubSource<H> {
     }
 
     fn act(&mut self, action: &Action) -> Result<String, String> {
+        self.send(action).map_err(plain)
+    }
+}
+
+impl<H: Http> HubSource<H> {
+    /// Post one action; the error may still carry an auth prefix.
+    fn send(&self, action: &Action) -> Result<String, String> {
         let host = std::env::var("COMPUTERNAME")
             .or_else(|_| std::env::var("HOSTNAME"))
             .unwrap_or_else(|_| "tui".into());
@@ -649,6 +667,27 @@ mod tests {
             assert!(err.contains(want), "{err}");
             assert!(!err.contains("sekret-token"), "{err}");
             server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn auth_errors_on_actions_and_the_project_list_have_no_internal_prefix() {
+        for (status, want) in [
+            ("401 Unauthorized", "token rejected"),
+            ("403 Forbidden", "no access"),
+        ] {
+            let (base, server) = one_shot_http(status);
+            let mut hub = HubSource::new(UreqHttp::new(&base, None).unwrap(), "demo");
+            let acted = hub.act(&Action::Start { id: "1.1".into() }).unwrap_err();
+            server.join().unwrap();
+
+            let (base, server) = one_shot_http(status);
+            let listed = list_projects(&UreqHttp::new(&base, None).unwrap()).unwrap_err();
+            server.join().unwrap();
+
+            for err in [acted, listed] {
+                assert!(err.starts_with(want), "{err}");
+            }
         }
     }
 

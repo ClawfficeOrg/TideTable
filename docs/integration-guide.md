@@ -367,7 +367,7 @@ its criterion is reworded. If an action has no answer yet, `q` says so and a sec
 
 **Hub.** `tidetable-tui --server URL SLUG` (or `$TIDETABLE_SERVER` and `$TIDETABLE_TOKEN`;
 prefer the environment, since `--token` shows in process listings; `--local` ignores an
-exported server) reads the same routes as `tidetable --server`, plus
+exported server, and so does an argument that is an existing file) reads the same routes as `tidetable --server`, plus
 `GET /api/<slug>/look-queue`. The slug resolves in this order: the positional argument,
 `$TIDETABLE_PROJECT`, a `slug` key in the nearest `.tidetable/config.json`, then a picker
 over `GET /api/projects` (j/k, Enter; an empty list says what to do). It never reads git

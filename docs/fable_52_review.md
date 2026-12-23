@@ -2,7 +2,7 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1–M17, L2 and L14 are fixed, each
+**Status (2026-12-22):** H1, H2, H3, M1–M17, L2, L9–L14 are fixed, each
 marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; only the other Low
 items are open.
@@ -297,15 +297,26 @@ its task stays queued, in the same round (last `look_defer` time), with the same
   `..` or `//` normalisation, globs compared as literal strings. Partly in Known Gaps.
 - **L9. TUI: a panic leaves mouse capture on.** `main.rs:241-243`, `349`: ratatui's panic
   hook does not disable it.
+  *Fixed 2026-12-22: `before_panic` in `lib.rs`, test
+  `before_panic_runs_first_and_keeps_the_hook_that_was_there`.*
 - **L10. TUI: an exported `TIDETABLE_SERVER` turns a todo-file argument into a slug.**
   `main.rs:164-181`. `d650c41` fixed exactly this for `tkrun`; the TUI still has it.
+  *Fixed 2026-12-22: `slug::server`, test
+  `an_inherited_server_yields_to_an_existing_file_only`.*
 - **L11. TUI: internal `auth401:` prefix reaches the user** on action errors and on the
   startup project list (`hub.rs:104-108`, `287`; `main.rs:210`).
+  *Fixed 2026-12-22: `hub::plain`, test
+  `auth_errors_on_actions_and_the_project_list_have_no_internal_prefix`.*
 - **L12. TUI: an auto-resolved todo file is re-resolved on every call** (`source.rs:345-359`),
   so an action can land on a different file from the one on screen.
+  *Fixed 2026-12-22: `LocalSource::found`, test
+  `an_action_goes_to_the_file_on_screen_not_to_one_that_appeared_since`.*
 - **L13. TUI: toast and offline label do not absorb clicks** (`app.rs:177-178`,
   `ui.rs:112-146`), the flat-list case AGENTS.md warns about. The project picker swallows
   Ctrl+C and does not scroll.
+  *Fixed 2026-12-22: `Hit::Cover` and `draw_projects`, tests
+  `a_toast_or_connection_label_takes_the_click_over_a_row` and
+  `long_project_picker_scrolls_and_ctrl_c_leaves_it`.*
 - **L14. CI does not build or test `tui/` or `web/`.** `.github/workflows/ci.yml` runs the
   Python suite only; the cargo commands in AGENTS.md are manual.
   *Fixed 2026-12-22: `tui` and `web` jobs in `ci.yml`. They run only once GitHub

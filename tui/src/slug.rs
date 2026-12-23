@@ -22,6 +22,26 @@ pub fn resolve(
         .find(|s| !s.is_empty())
 }
 
+/// The hub to use, or `None` for a local todo file.
+///
+/// `--local` and `--server` are explicit. A server only inherited from the environment yields
+/// to an argument that is an existing file, the rule of `server_url` in
+/// `tidetable/remote.py`. A file, not any path: a slug can also name a directory.
+pub fn server(
+    local: bool,
+    flag: Option<String>,
+    env_server: Option<String>,
+    arg: Option<&str>,
+) -> Option<String> {
+    if local {
+        return None;
+    }
+    if flag.as_deref().is_some_and(|f| !f.trim().is_empty()) {
+        return flag;
+    }
+    env_server.filter(|_| !arg.is_some_and(|a| Path::new(a).is_file()))
+}
+
 /// The `slug` key of the nearest `.tidetable/config.json`, walking up from `start`.
 ///
 /// A config without a slug does not stop the walk: the repo root may be above a
@@ -58,6 +78,27 @@ mod tests {
         assert_eq!(resolve(None, env.clone(), cfg.clone()), env);
         assert_eq!(resolve(None, None, cfg.clone()), cfg);
         assert_eq!(resolve(None, None, None), None);
+    }
+
+    #[test]
+    fn an_inherited_server_yields_to_an_existing_file_only() {
+        let root = std::env::temp_dir().join(format!("tt-server-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("demo")).unwrap();
+        let file = root.join("todo.json");
+        std::fs::write(&file, "{}").unwrap();
+        let (file, dir) = (file.to_str().unwrap(), root.join("demo"));
+        let env = || Some("http://env".to_string());
+        let flag = || Some("http://flag".to_string());
+
+        assert_eq!(server(false, None, env(), Some(file)), None);
+        assert_eq!(server(false, None, env(), Some("demo")), env());
+        // A slug may share its name with a directory.
+        assert_eq!(server(false, None, env(), dir.to_str()), env());
+        assert_eq!(server(false, None, env(), None), env());
+        assert_eq!(server(false, flag(), env(), Some(file)), flag());
+        assert_eq!(server(false, Some(" ".into()), env(), Some(file)), None);
+        assert_eq!(server(true, flag(), env(), None), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
