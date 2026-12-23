@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`validate` finds cycles that go through phases.** Two phases that required each other, a phase that required itself, or a task that required one in a phase waiting for its own all validated clean, and their tasks never became ready. They are now errors, and `edit` refuses to create one. A file that already has such a cycle starts to fail `validate`.
+- **`release` refuses a version that is not a valid git tag name**, such as `-d`, which git read as an option. `validate` warns about it. The `tag_command` in `release --json` was missing its `-m`.
 - **`tidetable tui todo.json` opens that file even with `TIDETABLE_SERVER` exported.** The path was sent to the hub as a project slug. An exported server now yields to an existing file, as it does for the CLI; `--server` still wins.
 - **A TUI action always goes to the todo file on screen.** Without a file argument the TUI searched again on every call, so a `todo*.json` that appeared later could receive the action. The file found first is now kept until it is gone.
 - **Clicks no longer pass through the TUI's toast and connection label.** They selected the row underneath.

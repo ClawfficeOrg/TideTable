@@ -479,7 +479,7 @@ jobs:
           done
 ```
 
-`validate` exits non-zero on dangling prerequisites, cycles, duplicate IDs, and
+`validate` exits non-zero on dangling prerequisites, cycles (between tasks, phases or both), duplicate IDs, and
 task IDs that disagree with their phase — the failures that make a roadmap
 silently unrunnable.
 

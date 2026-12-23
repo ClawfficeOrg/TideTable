@@ -43,7 +43,7 @@ and is never defaulted.
 
 | Command | What it does |
 |---------|--------------|
-| `validate <file>` | JSON Schema check **plus** semantic checks: duplicate IDs, dangling prerequisites, cycles, task/phase ID mismatches |
+| `validate <file>` | JSON Schema check **plus** semantic checks: duplicate IDs, dangling prerequisites, cycles (between tasks, phases or both), task/phase ID mismatches |
 | `ready <file>` | Every task that can start right now. `--disjoint` narrows it to a set whose owned paths do not collide — the list that is actually safe to fan out |
 | `next <file>` | The single task to pick up. Resumes an `in_progress` task the caller may claim, else the lowest-numbered ready task |
 | `start <file> <id>` | Claim a task (`pending` → `in_progress`) under an owner and a lease. Refuses if prerequisites are unmet, if another agent holds a live claim, or if the task is `done`, waiting for a human look, `cancelled` or `moved` |
@@ -356,7 +356,8 @@ tidetable release docs/todo-v7.json 7.1 --tag
 
 `--tag` writes an annotated tag whose message is the release notes followed by
 the changelog lines collected by `done`. It refuses an incomplete phase without
-`--force`, and refuses to clobber an existing tag. Pushing it stays yours.
+`--force`, a version that is not a valid git tag name, and clobbering an existing
+tag. Pushing it stays yours.
 
 ## Version Mapping
 

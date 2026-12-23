@@ -482,6 +482,13 @@ def semantic_errors(data: dict) -> tuple[list[str], list[str]]:
         for dep in phase.get("prerequisites", []):
             if dep not in phase_ids:
                 errors.append(f"phase {phase.get('id')} requires unknown phase {dep}")
+            elif dep == phase.get("id"):
+                errors.append(f"phase {dep} requires itself")
+        release = phase.get("release")
+        version = release.get("version") if isinstance(release, dict) else None
+        if version and not is_tag_name(version):
+            warnings.append(f"phase {phase.get('id')} release.version {version!r} is not a valid "
+                            "git tag name, so `release` will refuse it")
 
     for tid, task in tasks_by_id.items():
         for dep in task.get("prerequisites", []):
@@ -501,17 +508,43 @@ def semantic_errors(data: dict) -> tuple[list[str], list[str]]:
             elif moved_to not in tasks_by_id:
                 errors.append(f"task {tid} moved_to {moved_to}, which does not exist")
 
-    errors.extend(f"prerequisite cycle: {' -> '.join(cycle)}" for cycle in find_cycles(tasks_by_id))
+    task_cycles = find_cycles(tasks_by_id)
+    phase_cycles = find_cycles({p.get("id"): p for p in phases})
+    errors.extend(f"prerequisite cycle: {' -> '.join(cycle)}" for cycle in task_cycles)
+    errors.extend(f"phase prerequisite cycle: {' -> '.join(cycle)}" for cycle in phase_cycles)
+    if not task_cycles and not phase_cycles:
+        errors.extend(f"prerequisite cycle through a phase: {' -> '.join(cycle)}"
+                      for cycle in find_cycles(waiting_graph(data)))
     return errors, warnings
 
 
-def find_cycles(tasks_by_id: dict[str, dict]) -> list[list[str]]:
-    """Every prerequisite cycle, each reported once, via iterative DFS."""
+def waiting_graph(data: dict) -> dict[str, dict]:
+    """What each open task and phase waits for, in the shape `find_cycles` takes.
+
+    A task waits for its own prerequisites and for the phases its phase requires; a phase
+    waits for its tasks. So a task that requires one in a later phase, which itself requires
+    the first phase, is a cycle although neither kind of prerequisite has one alone. Work
+    that is finished or retired waits for nothing and is left out.
+    """
+    graph: dict[str, dict] = {}
+    for phase in data.get("phases", []):
+        tasks = [t for t in phase.get("tasks", [])
+                 if t.get("status") not in TERMINAL_STATUSES and t.get("status") != LOOK]
+        graph[f"phase {phase.get('id')}"] = {"prerequisites": [t.get("id") for t in tasks]}
+        phase_deps = [f"phase {p}" for p in phase.get("prerequisites", [])]
+        for task in tasks:
+            graph[task.get("id")] = {
+                "prerequisites": list(task.get("prerequisites", [])) + phase_deps}
+    return graph
+
+
+def find_cycles(nodes: dict[str, dict]) -> list[list[str]]:
+    """Every prerequisite cycle among tasks or phases, each reported once, via iterative DFS."""
     cycles: list[list[str]] = []
     seen_signatures: set[frozenset[str]] = set()
     color: dict[str, int] = {}  # 0 = unvisited, 1 = on stack, 2 = finished
 
-    for root in sorted(tasks_by_id, key=id_key):
+    for root in sorted(nodes, key=id_key):
         if color.get(root, 0) != 0:
             continue
         stack: list[tuple[str, list[str]]] = [(root, [])]
@@ -531,8 +564,8 @@ def find_cycles(tasks_by_id: dict[str, dict]) -> list[list[str]]:
                 continue
             color[node] = 1
             stack.append(("\0pop", path + [node]))
-            for dep in tasks_by_id[node].get("prerequisites", []):
-                if dep in tasks_by_id:
+            for dep in nodes[node].get("prerequisites", []):
+                if dep in nodes:
                     stack.append((dep, path + [node]))
     return cycles
 
@@ -657,6 +690,20 @@ def release_state(phase: dict) -> dict | None:
 def releasing_phases(data: dict) -> list[dict]:
     """Phases that carry a release object, in document order."""
     return [p for p in data.get("phases", []) if isinstance(p.get("release"), dict)]
+
+
+def is_tag_name(version) -> bool:
+    """Whether git accepts this as a tag name (the rules of `git check-ref-format`).
+
+    A leading `-` is refused too: git would read the version as an option.
+    """
+    name = str(version)
+    return not (
+        name.startswith("-") or name == "HEAD" or name.endswith(".")
+        or re.search(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{", name)
+        or any(not part or part.startswith(".") or part.endswith(".lock")
+               for part in name.split("/"))
+    )
 
 
 def tag_message(state: dict) -> str:
@@ -1737,12 +1784,16 @@ def cmd_release(args) -> int:
 
     state = release_state(phase)
     version = state["version"]
+    if version and not is_tag_name(version):
+        print(f"Error: phase {phase['id']} release.version {version!r} is not a valid git tag name")
+        return 1
     repo = Path(args.todo_file).resolve().parent
-    message = tag_message(state)
-    command = ["git", "-C", str(repo), "tag", "-a", version or "", "-m", message]
+
+    def tag_command(message: str) -> list[str]:
+        return ["git", "-C", str(repo), "tag", "-a", "-m", message, "--", version or ""]
 
     if args.json and not args.tag:
-        emit_json(dict(state, tag_command=command[:6] + ["<message>"]))
+        emit_json(dict(state, tag_command=tag_command("<message>")))
         return 0 if state["complete"] else 1
 
     if not args.tag:
@@ -1775,7 +1826,7 @@ def cmd_release(args) -> int:
         print(f"Error: tag {version} already exists ({existing.stdout.strip()})")
         return 1
 
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(tag_command(tag_message(state)), capture_output=True, text=True)
     if result.returncode != 0:
         print(f"Error: git tag failed: {(result.stderr or result.stdout).strip()}")
         return 1

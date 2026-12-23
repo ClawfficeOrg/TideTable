@@ -167,6 +167,50 @@ class ValidationTest(unittest.TestCase):
                           task("1.0.3", prerequisites=["1.0.2"])))
         self.assertTrue(any(e.startswith("prerequisite cycle") for e in self.errors(data)))
 
+    def test_phase_cycle_detected(self):
+        data = todo(phase("1.0", task("1.0.1"), prerequisites=["1.2"]),
+                    phase("1.1", task("1.1.1"), prerequisites=["1.0"]),
+                    phase("1.2", task("1.2.1"), prerequisites=["1.1"]))
+        self.assertEqual(cli.ready_tasks(data), [])
+        found = self.errors(data)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith("phase prerequisite cycle: "), found)
+
+    def test_a_phase_that_requires_itself(self):
+        data = todo(phase("1.0", task("1.0.1"), prerequisites=["1.0"]))
+        self.assertIn("phase 1.0 requires itself", self.errors(data))
+
+    def test_a_task_that_waits_for_a_phase_that_waits_for_it(self):
+        data = todo(phase("1.0", task("1.0.1", prerequisites=["1.1.1"]), task("1.0.2", "done")),
+                    phase("1.1", task("1.1.1"), prerequisites=["1.0"]))
+        self.assertEqual(cli.ready_tasks(data), [])
+        self.assertEqual(self.errors(data), [
+            "prerequisite cycle through a phase: 1.0.1 -> 1.1.1 -> phase 1.0 -> 1.0.1"])
+        # Once the task it waited for is finished (`done --force`) nothing is stuck.
+        for status in ("done", "needs_human_look"):
+            data["phases"][1]["tasks"][0]["status"] = status
+            self.assertEqual(self.errors(data), [])
+            self.assertEqual([t["id"] for t in cli.ready_tasks(data)], ["1.0.1"])
+
+    def test_edit_refuses_a_cycle_through_a_phase(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1")),
+                           phase("1.1", task("1.1.1"), prerequisites=["1.0"]))) as path:
+            code, out = run("edit", path, "1.0.1", "--prereq", "1.1.1")
+            self.assertEqual(code, 1)
+            self.assertIn("cycle through a phase", out)
+            self.assertNotIn("prerequisites", reload(path)["phases"][0]["tasks"][0])
+
+    def test_a_chain_of_phases_is_clean(self):
+        data = todo(phase("1.0", task("1.0.1"), task("1.0.2", prerequisites=["1.0.1"])),
+                    phase("1.1", task("1.1.1", prerequisites=["1.0.2"]), prerequisites=["1.0"]),
+                    phase("1.2", task("1.2.1"), prerequisites=["1.0", "1.1"]))
+        self.assertEqual(cli.semantic_errors(data), ([], []))
+
+    def test_a_release_version_git_cannot_tag_warns(self):
+        data = todo(phase("1.0", task("1.0.1"), release={"version": "-d"}))
+        self.assertEqual(self.errors(data), [])
+        self.assertTrue(any("not a valid git tag name" in w for w in self.warnings(data)))
+
     def test_self_prerequisite(self):
         data = todo(phase("1.0", task("1.0.1", prerequisites=["1.0.1"])))
         self.assertIn("task 1.0.1 requires itself", self.errors(data))
@@ -1348,6 +1392,41 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn("Tagged v0.1.0", out)
             self.assertIn("tag", calls[-1])
             self.assertIn("v0.1.0", calls[-1])
+
+    def test_a_version_git_would_misread_never_reaches_git(self):
+        for version in ("-d", "--file=secret.txt", "v1 beta", "v1..2", "v1.lock", "HEAD"):
+            data = todo(releasing(task("1.0.1", "done")))
+            data["phases"][0]["release"]["version"] = version
+            with self.subTest(version=version), TempTodo(data) as path:
+                with mock.patch("tidetable.cli.subprocess.run") as spawned:
+                    code, out = run("release", path, "--tag")
+                self.assertEqual(code, 1)
+                self.assertIn("not a valid git tag name", out)
+                spawned.assert_not_called()
+
+    def test_is_tag_name_agrees_with_git(self):
+        names = ["v0.7.0", "0.7.0", "0.7.0-rc.1+build.5", "app/v1", "@", "é1", "v1@2",
+                 "a b", "a..b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "a\tb", "a@{b",
+                 "/a", "a/", "a//b", ".a", "a/.b", "a.", "a.lock", "a.lock/b"]
+        for name in names:
+            git = subprocess.run(["git", "check-ref-format", f"refs/tags/{name}"])
+            self.assertEqual(cli.is_tag_name(name), git.returncode == 0, name)
+
+    def test_tag_is_created_in_a_real_repository(self):
+        with TempTodo(todo(releasing(task("1.0.1", "done")))) as path:
+            repo = str(Path(path).parent / "repo")
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            git = ["git", "-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.com"]
+            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+            for k, v in (("user.name", "T"), ("user.email", "t@example.com")):
+                subprocess.run(["git", "-C", repo, "config", k, v], check=True)
+            inside = Path(repo) / "todo.json"
+            inside.write_text(Path(path).read_text(encoding="utf-8"), encoding="utf-8")
+            code, out = run("release", str(inside), "--tag")
+            self.assertEqual(code, 0, out)
+            tag = subprocess.run([*git, "tag", "-n9"], capture_output=True, text=True).stdout
+            self.assertIn("v0.1.0", tag)
+            self.assertIn("First cut.", tag)
 
     def test_tag_refuses_to_clobber_an_existing_tag(self):
         with TempTodo(todo(releasing(task("1.0.1")))) as path:

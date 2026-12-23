@@ -221,7 +221,7 @@ tidetable release docs/todo-v7.json 7.1 --tag  # create it
 
 - **Task IDs are stable** — never renumber. Insert new tasks with new IDs.
 - **Prerequisites are IDs, not phases** — `prerequisites: ["6.0.3"]` not `prerequisites: ["6.0"]`
-- **Circular dependencies are invalid** — validate before committing
+- **Circular dependencies are invalid**, between tasks, between phases, or a task that requires one in a phase that waits for its own — validate before committing
 - **Parallel groups mean nothing to the scheduler** — they neither order work nor make it safe to run together. `prerequisites` orders; `touches` + `ready --disjoint` decides what runs together
 - **Never resume an `in_progress` task whose lease is still live** — someone else is on it
 - **`status: "moved"` preserves history** — don't delete tasks, move them

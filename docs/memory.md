@@ -58,7 +58,7 @@ pyproject.toml                           setuptools packaging, console script
   `reset` recovers an orphan, `next` resumes `in_progress` before handing out
   new work. Phase-level prerequisites are enforced, not just task-level.
 - `validate` does semantic checks on top of the schema: duplicate IDs, dangling
-  task/phase prerequisites, cycles, task ID vs. phase ID mismatch, `moved`
+  task/phase prerequisites, task and phase cycles, task ID vs. phase ID mismatch, `moved`
   without `moved_to`, and a warning for prerequisites on `cancelled`/`moved`
   tasks.
 - `add-phase` (v0.8.0) inserts an empty phase, anchored with `--after`/`--before`

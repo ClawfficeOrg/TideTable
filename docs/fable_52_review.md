@@ -2,8 +2,8 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1–M17, L2, L9–L14 are fixed, each
-marked below with its helper and test. The two AGENTS.md notes under Check results are
+**Status (2026-12-22):** H1, H2, H3, M1–M17, L2–L4, L9–L14 are fixed,
+each marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; only the other Low
 items are open.
 
@@ -283,8 +283,13 @@ its task stays queued, in the same round (last `look_defer` time), with the same
 - **L3. Phase prerequisite cycles are not detected.** `cli.py:449-452`, `476-505`:
   `find_cycles` walks task prerequisites only. Two phases that require each other validate
   clean and never run.
+  *Fixed 2026-12-22: `semantic_errors` also checks phases, and `waiting_graph` finds a
+  cycle that needs both kinds of prerequisite. Tests: `ValidationTest` in
+  `tests/test_cli.py`.*
 - **L4. `release --tag` passes `release.version` to git unvalidated.** `cli.py:1673`: a
   version beginning with `-` is read as an option. The todo file is the only source.
+  *Fixed 2026-12-22: `is_tag_name`, and `--` before the version. Tests:
+  `test_a_version_git_would_misread_never_reaches_git`, `test_is_tag_name_agrees_with_git`.*
 - **L5. Admin and machine tokens go over plain `http://` without a warning.**
   `mint.py:73-83`, `register.py:85-93`, `remote.py:236`. `mint --save` also puts the token
   on a `setx` command line.

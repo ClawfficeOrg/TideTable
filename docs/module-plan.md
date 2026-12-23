@@ -41,9 +41,9 @@ What moves to `model.py`, roughly in dependency order:
   `claim_summary`, `default_owner`, `default_lease_minutes`, `parse_ts`
 - conflicts: `norm_path`, `paths_conflict`, `overlapping_paths`,
   `touch_conflicts`, `disjoint_tasks`
-- validation: `semantic_errors`, `find_cycles`
+- validation: `semantic_errors`, `waiting_graph`, `find_cycles`
 - mutation: `set_status`, `add_task`, `collect_changelog`, `next_task_id`
-- release: `release_state`, `releasing_phases`, `tag_message`
+- release: `release_state`, `releasing_phases`, `is_tag_name`, `tag_message`
 
 What stays in `cli.py`: every `cmd_*` handler, `build_parser`, `main`, the
 `subprocess` call in `release --tag`, and the stdout reconfigure.
