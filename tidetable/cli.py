@@ -824,7 +824,7 @@ def set_status(data: dict, task_id: str, status: str, moved_to: str | None = Non
         for key in ACTUAL_FIELDS:
             task.pop(key, None)          # the event log still has the abandoned attempt
     elif claimed_at or status == "in_progress":
-        # A claim from before 0.14 has no started_at, but it does say when it began.
+        # A claim an older version made has no started_at, but it does say when it began.
         task.setdefault("started_at", claimed_at or now)
     if status in ("done", LOOK):
         task.setdefault("completed_at", now)

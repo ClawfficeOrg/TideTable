@@ -125,7 +125,8 @@ this document. Its keys are, in this order:
 
 ```
 id, title, status, goal, touches, success, tests,
-prerequisites, parallel_group, complexity, agent
+prerequisites, parallel_group, planned_start, estimate_minutes, due,
+started_at, completed_at, complexity, agent
 ```
 
 only those present on the task, then the claim fields from `claim_summary`
@@ -174,8 +175,9 @@ then lists what was held back and why.
 }
 ```
 
-Two shapes worth pinning: tasks here are **trimmed to three keys** (not
-`task_summary`), and `summary` always contains **all six** statuses including
+Two shapes worth pinning: tasks here are **trimmed** to `id`, `title`,
+`status` and whichever of `planned_start`, `estimate_minutes`, `due`, `started_at` and
+`completed_at` are set (not `task_summary`; a phase carries its `planned_start` and `due`), and `summary` always contains **all six** statuses including
 zeroes, in `VALID_STATUSES` order.
 
 `complete` is `phase_is_complete`, which treats `done`, `needs_human_look`,
@@ -313,6 +315,12 @@ Verified: an all-done file gives `{"ready": [], ...}` and exit `1`. `ready`
 returns `0 if listed or running else 1`, so exit 1 means "no work", not
 "broken". Any supervisor that treats non-zero as fatal will stop working; TKRun
 does not, because it reads the JSON.
+
+### Actual times are written by the status change
+
+`set_status` records `started_at` on the first move to `in_progress` (taking `claimed_at`
+if an older version made the claim) and `completed_at` on the first move to `done` or
+`needs_human_look`. A move to `pending` removes both. A value already there is kept.
 
 ### Refusals go to stdout
 
