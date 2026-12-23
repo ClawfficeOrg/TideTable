@@ -1184,6 +1184,37 @@ class DisjointTest(unittest.TestCase):
         self.assertFalse(cli.paths_conflict("src/auth.rs", "docs/auth.rs"))
         self.assertFalse(cli.paths_conflict("", "src/auth.rs"))
 
+    def assert_conflicts(self, expected: bool, *pairs: tuple[str, str]) -> None:
+        for a, b in pairs:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(cli.paths_conflict(a, b), expected)
+                self.assertEqual(cli.paths_conflict(b, a), expected)
+
+    def test_other_spellings_of_one_path_conflict(self):
+        self.assert_conflicts(
+            True, ("src/Auth.rs", "SRC/auth.rs"), ("src/x/../auth.rs", "src/auth.rs"),
+            ("src//auth.rs", "src/auth.rs"), ("src/./auth.rs", "src/auth.rs"),
+            ("../lib/a.rs", "../LIB"))
+        self.assert_conflicts(False, ("src/../docs", "src/a.rs"), ("../lib/a.rs", "lib/a.rs"))
+
+    def test_the_repo_root_conflicts_with_everything_in_it(self):
+        self.assert_conflicts(True, (".", "src/a.rs"), ("./", "src"), ("..", "src"), ("src/..", "a"))
+        self.assert_conflicts(False, (".", "../lib/a.rs"), (".", ""))
+
+    def test_patterns_conflict_when_a_path_could_match_both(self):
+        self.assert_conflicts(
+            True, ("src/*.rs", "src/auth.rs"), ("src/*.rs", "src"), ("src/*", "src/a/b.rs"),
+            ("src/a*.rs", "src/*b.rs"), ("src/??.rs", "src/a*"), ("src/**/b.rs", "src/b.rs"),
+            ("src/**/b.rs", "src/x/y/b.rs"), ("**/*.md", "docs/a.md"))
+        self.assert_conflicts(
+            False, ("src/*.rs", "src/auth.py"), ("src/*.rs", "docs/a.rs"),
+            ("src/a*.rs", "src/b*.rs"), ("src/?.rs", "src/ab.rs"),
+            ("src/**/b.rs", "docs/b.rs"))
+
+    def test_square_brackets_are_part_of_the_name(self):
+        self.assert_conflicts(True, ("p/[slug]/*.svelte", "p/[slug]/page.svelte"))
+        self.assert_conflicts(False, ("p/[slug]/*.svelte", "p/s/page.svelte"))
+
     def test_ready_warns_when_owned_paths_overlap(self):
         with TempTodo(todo(phase(
             "1.0",

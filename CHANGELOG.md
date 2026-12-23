@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ready --disjoint` and `tkrun --jobs` no longer miss overlaps that are spelled differently.** `Src/a.py` and `src/a.py`, `src/x/../a.py` and `src/a.py`, `.` and any path, or `src/*.py` and `src/a.py` counted as separate, so two agents could be sent to one file. `[` stays an ordinary character. Both commands now share one rule.
 - **A token for one project can no longer change another project's agent presence.** The hub kept one row per agent id, so a heartbeat, `start`, `done` or `reset` under a name used in another project took over that row. There is now one row per agent and project. `sessions.db` is rebuilt on the first write after the upgrade; an older hub cannot write to it afterwards, so delete the file if you go back. A Postgres projection needs `deploy/migrations/002_sessions_key.sql`.
 - **Sending a token over plain `http://` now warns** on stderr, in the CLI, `mint-token`, `register-project`, `tkrun` and the TUI. This machine is exempt, and `TIDETABLE_ALLOW_HTTP=1` turns it off for a trusted network.
 - **`mint-token --save` no longer puts the token on a `setx` command line**, where other programs could read it. It writes the same user environment variables directly.

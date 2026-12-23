@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from tidetable import jsonio, runs
+from tidetable import cli, jsonio, runs
 from tidetable.runs import LEGACY_RUN_DIR_NAME, RUN_DIR_NAME, control_dir
 
 # Shipped inside the package so a non-editable install, or a worktree of another repo,
@@ -361,13 +361,8 @@ def run_proc(argv: list[str], cwd: str | Path, stdin: str | None = None,
 
 
 def touches_overlap(a: list[str], b: list[str]) -> bool:
-    """True when any path in `a` is the same as, inside, or contains a path in `b`."""
-    for x in a:
-        for y in b:
-            x, y = x.replace("\\", "/").rstrip("/"), y.replace("\\", "/").rstrip("/")
-            if x == y or x.startswith(y + "/") or y.startswith(x + "/"):
-                return True
-    return False
+    """True when any path in `a` overlaps one in `b`, by the same rule as `ready --disjoint`."""
+    return any(cli.paths_conflict(x, y) for x in a for y in b)
 
 
 def git(cwd: str | Path, *args: str) -> Proc:

@@ -290,7 +290,8 @@ What changed in one long dogfooding session driving Swaygent with
   lease can be stolen mid-flight. Re-running `start` as the same owner refreshes
   it; a supervisor with long tasks should either do that periodically or raise
   `TIDETABLE_LEASE_MINUTES`.
-- `touches` conflict detection is textual. It does not know that two tasks
+- `touches` conflict detection compares paths and patterns only (`cli.paths_conflict`);
+  it does not follow symlinks or match absolute paths to relative ones. It does not know that two tasks
   editing different functions in one file might be fine, and it cannot see a
   file a task forgot to declare.
 - The event log has no rotation or compaction.

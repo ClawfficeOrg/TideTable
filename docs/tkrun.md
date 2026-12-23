@@ -70,7 +70,7 @@ todo file is only ever written in the run worktree, so jobs never conflict on
 task state.
 
 - A task runs next to others only if it declares `touches` and none of its
-  paths overlaps (same path, or one inside the other) with a running task's. A
+  paths overlaps with a running task's, by the rule of `ready --disjoint`. A
   task with no `touches` is exclusive: it waits for the running ones to drain,
   and nothing starts behind it.
 - A merge conflict leaves the job branch and worktree in place, puts the task

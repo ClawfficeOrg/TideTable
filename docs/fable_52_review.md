@@ -2,7 +2,7 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1–M17, L2–L6, L9–L14 are fixed,
+**Status (2026-12-22):** H1, H2, H3, M1–M17, L2–L6, L8–L14 are fixed,
 each marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; only the other Low
 items are open.
@@ -306,6 +306,8 @@ its task stays queued, in the same round (last `look_defer` time), with the same
   mint, which checks slugs against the registry.
 - **L8. Path overlap is purely textual.** `cli.py:232-250`: no case folding (Windows), no
   `..` or `//` normalisation, globs compared as literal strings. Partly in Known Gaps.
+  *Fixed 2026-12-22: `cli.paths_conflict`, now also used by `tkrun.touches_overlap`.
+  Tests: `DisjointTest`, `test_touches_overlap_uses_the_rule_of_ready_disjoint`.*
 - **L9. TUI: a panic leaves mouse capture on.** `main.rs:241-243`, `349`: ratatui's panic
   hook does not disable it.
   *Fixed 2026-12-22: `before_panic` in `lib.rs`, test

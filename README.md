@@ -114,7 +114,9 @@ tidetable ready docs/todo-v7.json --disjoint --json
 
 Tasks conflict when their `touches` paths overlap: the same path, or one a
 directory containing the other (`src/routes/` collides with
-`src/routes/handlers.rs`). Tasks already `in_progress` hold their paths too.
+`src/routes/handlers.rs`). Letter case and `..` do not hide an overlap, `.` is
+the whole repo, and `*`, `?` and `**` conflict with any path they could match.
+Tasks already `in_progress` hold their paths too.
 Selection is greedy in ID order, so the answer is stable and the
 lowest-numbered task wins a contested path; everything skipped comes back under
 `deferred` with what it collided with. Without `--disjoint`, overlaps are

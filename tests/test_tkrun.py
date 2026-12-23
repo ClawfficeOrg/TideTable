@@ -330,6 +330,12 @@ class TKRunRunTests(unittest.TestCase):
         self.assertEqual(len(_git(s.root, "worktree", "list").strip().splitlines()), 2)
         self.assertNotIn("-1.1", _git(s.root, "branch", "--list"))
 
+    def test_touches_overlap_uses_the_rule_of_ready_disjoint(self):
+        for a, b in (("lib/A.py", "Lib/a.py"), ("./lib", "lib/a.py"), ("lib/*.py", "lib/a.py")):
+            self.assertTrue(tkrun.touches_overlap([a], ["docs", b]), (a, b))
+        self.assertFalse(tkrun.touches_overlap(["lib/*.py"], ["lib/a.md", "docs"]))
+        self.assertFalse(tkrun.touches_overlap(["lib"], []))
+
     def test_jobs_serialise_tasks_with_overlapping_or_missing_touches(self):
         s = self.parallel_scratch([["lib/"], ["lib/sub/"], []])
         track = s.root.parent / "track.log"

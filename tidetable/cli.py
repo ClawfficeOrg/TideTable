@@ -36,11 +36,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import socket
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 
 from tidetable import agents
@@ -262,11 +264,43 @@ def start_refusal(task: dict) -> str | None:
 
 
 def norm_path(path: object) -> str:
-    """A comparable form of a `touches` entry: forward slashes, no ./ or trailing /."""
-    text = str(path or "").strip().replace("\\", "/")
-    while text.startswith("./"):
-        text = text[2:]
-    return text.rstrip("/")
+    """A comparable form of a `touches` entry, for comparing only, never for opening.
+
+    Forward slashes; `.`, `..`, `//` and a trailing `/` resolved; letter case folded, because
+    Windows and macOS open the same file under either case. The repo root is `.`.
+    """
+    return _norm_path(str(path or ""))
+
+
+@lru_cache(maxsize=8192)
+def _norm_path(text: str) -> str:
+    text = text.strip().replace("\\", "/")
+    return posixpath.normpath(text).casefold() if text else ""
+
+
+def _patterns_meet(a, b, star: str, same, inside: bool) -> bool:
+    """True when one sequence can match both `a` and `b`, where `star` stands for any run.
+
+    With `inside`, it is enough that one pattern runs out first: that is a directory
+    holding what the other names.
+    """
+    meet = [[False] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(len(a), -1, -1):
+        for j in range(len(b), -1, -1):
+            a_ends, b_ends = i == len(a), j == len(b)
+            if a_ends and b_ends or inside and (a_ends or b_ends):
+                meet[i][j] = True
+            elif not a_ends and a[i] == star:
+                meet[i][j] = meet[i + 1][j] or not b_ends and meet[i][j + 1]
+            elif not b_ends and b[j] == star:
+                meet[i][j] = meet[i][j + 1] or not a_ends and meet[i + 1][j]
+            else:
+                meet[i][j] = not a_ends and not b_ends and same(a[i], b[j]) and meet[i + 1][j + 1]
+    return meet[0][0]
+
+
+def _names_meet(a: str, b: str) -> bool:
+    return _patterns_meet(a, b, "*", lambda x, y: x == y or "?" in (x, y), inside=False)
 
 
 def paths_conflict(a: str, b: str) -> bool:
@@ -274,12 +308,23 @@ def paths_conflict(a: str, b: str) -> bool:
 
     Equal paths conflict, and so does a directory against anything beneath it —
     a task that owns `src/` and one that owns `src/auth.rs` cannot safely run at
-    the same time even though the strings differ.
+    the same time even though the strings differ. `*`, `?` and `**` are patterns, which
+    conflict when some path could match both. `[` is an ordinary character: web routes use
+    it in file names. When in doubt the answer is True: waiting is cheaper than a collision.
     """
     a, b = norm_path(a), norm_path(b)
     if not a or not b:
         return False
-    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+    if a == b or a.startswith(b + "/") or b.startswith(a + "/"):
+        return True
+    for root, other in ((a, b), (b, a)):
+        if root == ".":
+            return other.split("/")[0] != ".."
+        if set(root.split("/")) == {".."}:  # a directory above the repo holds all of it
+            return True
+    if not any(c in a + b for c in "*?"):
+        return False
+    return _patterns_meet(a.split("/"), b.split("/"), "**", _names_meet, inside=True)
 
 
 def overlapping_paths(first: dict, second: dict) -> list[str]:
