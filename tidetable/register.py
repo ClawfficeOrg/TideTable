@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 
 from tidetable.jsonio import FileLock, read_in_place, write_in_place
+from tidetable.remote import warn_plain_http
 from tidetable.serve import DEFAULT_REGISTRY
 
 ADMIN_PATH = "/api/admin/projects"
@@ -90,6 +91,7 @@ def register_remote(server: str, admin_token: str, body: dict) -> dict:
         method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {admin_token}"},
     )
+    warn_plain_http(server, admin_token)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -116,7 +118,8 @@ def add_parser(sub) -> None:
     p.add_argument("--server", default=None,
                    help="Hub URL (default: $TIDETABLE_SERVER; without one, edit the local registry)")
     p.add_argument("--admin-token", default=None,
-                   help="The hub's TK_API_TOKEN (default: $TK_API_TOKEN)")
+                   help="The hub's TK_API_TOKEN (default: $TK_API_TOKEN, which "
+                        "is safer: arguments show in process listings)")
     p.add_argument("--registry", default=DEFAULT_REGISTRY,
                    help="Local registry file (default: deploy/registry.json)")
     p.set_defaults(func=run)

@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A token for one project can no longer change another project's agent presence.** The hub kept one row per agent id, so a heartbeat, `start`, `done` or `reset` under a name used in another project took over that row. There is now one row per agent and project. `sessions.db` is rebuilt on the first write after the upgrade; an older hub cannot write to it afterwards, so delete the file if you go back. A Postgres projection needs `deploy/migrations/002_sessions_key.sql`.
+- **Sending a token over plain `http://` now warns** on stderr, in the CLI, `mint-token`, `register-project`, `tkrun` and the TUI. This machine is exempt, and `TIDETABLE_ALLOW_HTTP=1` turns it off for a trusted network.
+- **`mint-token --save` no longer puts the token on a `setx` command line**, where other programs could read it. It writes the same user environment variables directly.
 - **`validate` finds cycles that go through phases.** Two phases that required each other, a phase that required itself, or a task that required one in a phase waiting for its own all validated clean, and their tasks never became ready. They are now errors, and `edit` refuses to create one. A file that already has such a cycle starts to fail `validate`.
 - **`release` refuses a version that is not a valid git tag name**, such as `-d`, which git read as an option. `validate` warns about it. The `tag_command` in `release --json` was missing its `-m`.
 - **`tidetable tui todo.json` opens that file even with `TIDETABLE_SERVER` exported.** The path was sent to the hub as a project slug. An exported server now yields to an existing file, as it does for the CLI; `--server` still wins.

@@ -14,6 +14,7 @@ Stdlib only (`urllib`); the token is `--token` / `$TIDETABLE_TOKEN`.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import socket
 import sys
@@ -81,6 +82,36 @@ def server_url(args) -> str:
 
 def token(args) -> str:
     return (getattr(args, "token", None) or env_get("TOKEN")).strip()
+
+
+def plain_http_warning(server: str, bearer: str) -> str:
+    """Why sending `bearer` to `server` is unsafe, or "" when it is fine.
+
+    Over `http://` anyone on the way can read the token. This machine itself is fine, and
+    `$TIDETABLE_ALLOW_HTTP=1` says the network is trusted (a VPN, a container network).
+    """
+    url = urllib.parse.urlsplit(server.strip())
+    if not bearer or url.scheme.lower() != "http":
+        return ""
+    if env_get("ALLOW_HTTP").strip().lower() in ("1", "true", "yes"):
+        return ""
+    host = (url.hostname or "").rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return ""
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return ""
+    except ValueError:
+        pass
+    return (f"Warning: the token goes to {host} over plain http, readable on the way. "
+            "Use https, or set TIDETABLE_ALLOW_HTTP=1 if this network is trusted.")
+
+
+def warn_plain_http(server: str, bearer: str) -> None:
+    """Print `plain_http_warning` to stderr, where it cannot mix with a JSON answer."""
+    message = plain_http_warning(server, bearer)
+    if message:
+        print(message, file=sys.stderr)
 
 
 def _owner(args) -> str:
@@ -240,6 +271,7 @@ def run(args) -> int:
     if not base.startswith(("http://", "https://")):
         raise RemoteError(f"server must be an http(s) URL, got {base!r}")
     method, path, body = build_request(args)
+    warn_plain_http(base, token(args))
     if args.command in BASED and "base" not in body:
         # No --base: this call is being decided now, so now is its base. A queued
         # write must not take this path; it passes the base it saw with --base.

@@ -138,7 +138,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each rows as row (row.session.agent_id)}
+        {#each rows as row (`${row.session.slug}/${row.session.agent_id}`)}
           {@const stale = row.session.stale === true}
           <tr class:grey={stale} title={stale ? 'Stale: no heartbeat for 180s+ (sessions.py STALE_AFTER_SECONDS)' : ''}>
             <td>

@@ -179,6 +179,12 @@ fn main() {
         args.file.as_deref(),
     );
     let token = args.token.clone().or_else(|| env("TIDETABLE_TOKEN"));
+    if let (Some(url), Some(_)) = (&server, &token) {
+        let allow = env("TIDETABLE_ALLOW_HTTP");
+        if let Some(w) = tidetable_tui::hub::plain_http_warning(url, allow.as_deref()) {
+            eprintln!("{w}");
+        }
+    }
 
     let owner = Some(tidetable_tui::source::default_owner(args.owner.clone()));
     let cwd = std::env::current_dir().unwrap_or_default();

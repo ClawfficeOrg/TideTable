@@ -37,6 +37,34 @@ pub fn redact_url(url: &str) -> String {
     }
 }
 
+/// Why sending a token to `url` is unsafe, or `None` when it is fine: the rule of
+/// `plain_http_warning` in `tidetable/remote.py`. `allow` is `$TIDETABLE_ALLOW_HTTP`.
+pub fn plain_http_warning(url: &str, allow: Option<&str>) -> Option<String> {
+    let clean = redact_url(url.trim()).to_lowercase();
+    let host = clean
+        .strip_prefix("http://")?
+        .split(['/', '?', '#'])
+        .next()?;
+    if allow.is_some_and(|a| matches!(a.trim().to_lowercase().as_str(), "1" | "true" | "yes")) {
+        return None;
+    }
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next()?,
+        None => host.split(':').next()?.trim_end_matches('.'),
+    };
+    let here = host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    (!here).then(|| {
+        format!(
+            "Warning: the token goes to {host} over plain http, readable on the way. \
+             Use https, or set TIDETABLE_ALLOW_HTTP=1 if this network is trusted."
+        )
+    })
+}
+
 fn pct(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -481,6 +509,26 @@ mod tests {
             "https://hub.example/api"
         );
         assert_eq!(redact_url("http://hub:8080"), "http://hub:8080");
+    }
+
+    #[test]
+    fn a_token_over_plain_http_warns_except_on_this_machine() {
+        for url in ["http://hub.example", "HTTP://u:pw@hub.example:8471/x"] {
+            let w = plain_http_warning(url, None).unwrap();
+            assert!(w.contains("hub.example over plain http"), "{w}");
+            assert!(!w.contains("pw"), "{w}");
+            assert_eq!(plain_http_warning(url, Some("1")), None);
+            assert!(plain_http_warning(url, Some("0")).is_some());
+        }
+        assert!(plain_http_warning("http://127.0.0.1.example", None).is_some());
+        for url in [
+            "https://hub.example",
+            "http://localhost:8471",
+            "http://127.0.0.1:1",
+            "http://[::1]:8471/",
+        ] {
+            assert_eq!(plain_http_warning(url, None), None, "{url}");
+        }
     }
 
     #[test]

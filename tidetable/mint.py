@@ -10,8 +10,8 @@ token is minted straight into the local tokens database (run that on the hub
 host, e.g. ``docker exec tidetable-core tidetable mint-token ...``).
 
 The token is printed once. ``--save`` also stores ``TIDETABLE_SERVER`` and
-``TIDETABLE_TOKEN`` as user environment variables (Windows: ``setx``), so the
-secret never has to be copied by hand.
+``TIDETABLE_TOKEN`` as user environment variables on Windows, so the secret never
+has to be copied by hand.
 """
 
 from __future__ import annotations
@@ -19,13 +19,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 import urllib.error
 import urllib.request
 
 from tidetable import tokens as tokens_store
 from tidetable.jsonio import read_in_place
+from tidetable.remote import warn_plain_http
 from tidetable.serve import DEFAULT_REGISTRY
 
 ALLOWED_SCOPES = ("read", "write", "*")
@@ -81,6 +81,7 @@ def mint_remote(server: str, admin_token: str, request: dict) -> str:
         method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {admin_token}"},
     )
+    warn_plain_http(server, admin_token)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
@@ -95,14 +96,27 @@ def mint_remote(server: str, admin_token: str, request: dict) -> str:
     return str(token)
 
 
+def _set_user_env(pairs: list[tuple[str, str]]) -> None:
+    """What ``setx`` does, without putting the token on a command line others can read."""
+    import ctypes
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+        for name, value in pairs:
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+    # Tell Explorer, so terminals opened from now on see the change. Best effort.
+    broadcast, setting_change, abort_if_hung = 0xFFFF, 0x001A, 0x0002
+    ctypes.windll.user32.SendMessageTimeoutW(
+        broadcast, setting_change, 0, "Environment", abort_if_hung, 1000, None)
+
+
 def save_user_env(server: str | None, token: str) -> list[str]:
     """Store the server and token as user environment variables. Returns what was set."""
     pairs = [("TIDETABLE_TOKEN", token)]
     if server:
         pairs.insert(0, ("TIDETABLE_SERVER", server))
     if sys.platform == "win32":
-        for name, value in pairs:
-            subprocess.run(["setx", name, value], check=True, capture_output=True)
+        _set_user_env(pairs)
         return [name for name, _ in pairs]
     # Elsewhere: print the lines to add to the shell profile instead of guessing one.
     for name, value in pairs:
@@ -126,7 +140,8 @@ def add_parser(sub) -> None:
                    help="Hub URL, e.g. https://tidetable.compewtertutor.com "
                         "(default: $TIDETABLE_SERVER; without one, mint locally)")
     p.add_argument("--admin-token", default=None,
-                   help="The hub's TK_API_TOKEN (default: $TK_API_TOKEN)")
+                   help="The hub's TK_API_TOKEN (default: $TK_API_TOKEN, which "
+                        "is safer: arguments show in process listings)")
     p.add_argument("--registry", default=DEFAULT_REGISTRY,
                    help="Local registry, used to check the slug (default: deploy/registry.json)")
     p.add_argument("--tokens-db", default=None,

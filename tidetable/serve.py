@@ -322,10 +322,10 @@ def _note_heartbeat(sessions_db: str, agent_id: str, slug: str,
         pass
 
 
-def _note_release(sessions_db: str, agent_id: str) -> None:
+def _note_release(sessions_db: str, agent_id: str, slug: str) -> None:
     """Best-effort task clear after done/reset. Never raises."""
     try:
-        sessions_store.clear_task(sessions_db, agent_id)
+        sessions_store.clear_task(sessions_db, agent_id, slug)
     except Exception:
         pass
 
@@ -916,7 +916,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                         phase_complete=True if phase_done else None,
                         forced=True if blocked else None,
                         **extras)
-                _note_release(db, owner)
+                _note_release(db, owner, slug)
                 return 200, {
                     "task": task_id,
                     "unblocked": [{"id": t["id"], "title": t.get("title", "")}
@@ -960,7 +960,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                         **{"from": previous, "to": "pending"},
                         released_claim=held_by,
                         **extras)
-                _note_release(db, owner)
+                _note_release(db, owner, slug)
                 return 200, {
                     "task": task_id,
                     "from": previous,

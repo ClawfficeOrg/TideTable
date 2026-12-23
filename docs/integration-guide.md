@@ -296,7 +296,8 @@ for another owner's live claim unless the body sets `force`; `look-defer` also a
 `needs_human_look`, `cancelled` or `moved`. `look-clear` takes a
 `reject` body flag (`tidetable look-clear SLUG ID --reject` over `--server`) to send the
 task back to `pending` instead of `done`. `POST /api/<slug>/heartbeat` records agent
-presence (repo, branch, task) with a 180s staleness horizon, and
+presence (repo, branch, task) with a 180s staleness horizon, one row per agent and
+project, and
 `GET /api/stream` replays the event log as SSE; a machine token needs the `read`
 scope and sees only its own projects (403 when `?slugs=` names another). To resume,
 send the last frame's `id` as `Last-Event-ID` or `?since=`; treat it as opaque.
@@ -305,7 +306,13 @@ registry's slugs and names, filtered to the projects the presented machine
 token may open (the shared `TK_API_TOKEN` sees all). Auth is a shared
 `TK_API_TOKEN` bearer today, per-project machine tokens
 (`tidetable/tokens.py`) next. Postgres (`deploy/migrations/001_init.sql`)
-is a read projection tailed by `tidetable/projector.py`, never a scheduler.
+is a read projection tailed by `tidetable/projector.py`, never a scheduler. A database made
+before 0.13 also needs `deploy/migrations/002_sessions_key.sql`, applied by hand; the hub's
+own `sessions.db` updates itself.
+
+Put the hub behind `https://`. The CLI, `mint-token`, `register-project`, `tkrun` and the TUI
+warn when a token is about to go over plain `http://` to another machine. On a network you
+trust (a VPN, a container network), `TIDETABLE_ALLOW_HTTP=1` turns the warning off.
 
 ```bash
 TK_API_TOKEN=... tidetable serve --port 8471 --registry deploy/registry.json

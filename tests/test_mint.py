@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 from tidetable import mint
+from tidetable import register
 from tidetable import serve
 from tidetable import tokens as tokens_store
 
@@ -59,6 +63,41 @@ class ValidateRequestTest(unittest.TestCase):
     def test_rejects_non_positive_days(self):
         _, reason = mint.validate_request({"slugs": ["a"], "scopes": ["read"], "days": 0}, None)
         self.assertIn("positive", reason)
+
+
+class AdminTokenOverHttpTest(unittest.TestCase):
+    def test_mint_and_register_warn_before_sending_the_admin_token(self):
+        calls = [lambda: mint.mint_remote("http://hub.example", ADMIN, {}),
+                 lambda: register.register_remote("http://hub.example", ADMIN, {})]
+        for call in calls:
+            err = io.StringIO()
+
+            def send(*_args, **_kwargs):
+                self.assertIn("plain http", err.getvalue())
+                raise urllib.error.URLError("down")
+
+            with mock.patch.dict(os.environ), redirect_stderr(err), \
+                    mock.patch("urllib.request.urlopen", send):
+                os.environ.pop("TIDETABLE_ALLOW_HTTP", None)
+                with self.assertRaises(SystemExit):
+                    call()
+            self.assertNotIn(ADMIN, err.getvalue())
+
+
+class SaveUserEnvTest(unittest.TestCase):
+    def test_windows_writes_the_registry_and_starts_no_process(self):
+        winreg, ctypes = mock.MagicMock(), mock.MagicMock()
+        with mock.patch.dict(sys.modules, {"winreg": winreg, "ctypes": ctypes}), \
+                mock.patch.object(mint.sys, "platform", "win32"), \
+                mock.patch("subprocess.Popen") as spawned:
+            saved = mint.save_user_env("https://hub.example", "tk_secret")
+        spawned.assert_not_called()
+        self.assertEqual(saved, ["TIDETABLE_SERVER", "TIDETABLE_TOKEN"])
+        key = winreg.OpenKey.return_value.__enter__.return_value
+        self.assertEqual([c.args for c in winreg.SetValueEx.call_args_list], [
+            (key, "TIDETABLE_SERVER", 0, winreg.REG_SZ, "https://hub.example"),
+            (key, "TIDETABLE_TOKEN", 0, winreg.REG_SZ, "tk_secret")])
+        ctypes.windll.user32.SendMessageTimeoutW.assert_called_once()
 
 
 class LocalMintTest(unittest.TestCase):

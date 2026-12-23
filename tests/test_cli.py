@@ -22,7 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from tidetable import agents, cli, jsonio, serve, sessions
+from tidetable import agents, cli, jsonio, remote, serve, sessions
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = REPO_ROOT / "examples"
@@ -1599,16 +1599,56 @@ class TestSessions(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             db = str(Path(tmp) / "sessions.db")
             sessions.upsert_heartbeat(db, "worker-1", "demo", "1.0.1")
-            cleared = sessions.clear_task(db, "worker-1")
+            cleared = sessions.clear_task(db, "worker-1", "demo")
             assert cleared is not None
             self.assertIsNone(cleared["task_id"])
             self.assertFalse(cleared["stale"])
-            self.assertIsNone(sessions.clear_task(db, "unknown-agent"))
+            self.assertIsNone(sessions.clear_task(db, "unknown-agent", "demo"))
 
     def test_upsert_requires_agent_id(self):
         with TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
-                sessions.upsert_heartbeat(str(Path(tmp) / "s.db"), "  ")
+                sessions.upsert_heartbeat(str(Path(tmp) / "s.db"), "  ", "demo")
+
+    def test_the_same_agent_id_in_two_projects_is_two_rows(self):
+        with TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "sessions.db")
+            sessions.upsert_heartbeat(db, "worker-1", "one", "1.0.1", branch="mine")
+            sessions.upsert_heartbeat(db, "worker-1", "two", "2.0.1")
+            sessions.clear_task(db, "worker-1", "two")
+            row = sessions.list_sessions(db, "one")[0]
+            self.assertEqual((row["task_id"], row["branch"]), ("1.0.1", "mine"))
+            row = sessions.list_sessions(db, "two")[0]
+            self.assertEqual((row["task_id"], row["branch"]), (None, None))
+
+    def test_a_table_keyed_by_agent_alone_is_rebuilt_with_its_rows(self):
+        import sqlite3
+
+        with TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "sessions.db")
+            conn = sqlite3.connect(db)
+            conn.executescript("""
+                CREATE TABLE sessions (
+                    agent_id TEXT PRIMARY KEY, slug TEXT, task_id TEXT, repo TEXT, branch TEXT,
+                    worktree TEXT, host TEXT, model TEXT, detail TEXT, last_seen TEXT NOT NULL,
+                    lease_expires_at TEXT);
+                CREATE INDEX idx_sessions_slug_seen ON sessions (slug, last_seen);
+                INSERT INTO sessions (agent_id, slug, task_id, last_seen)
+                    VALUES ('worker-1', 'one', '1.0.1', '2026-01-01T00:00:00Z'),
+                           ('lost', NULL, NULL, '2026-01-01T00:00:00Z');
+            """)
+            conn.close()
+            for _ in range(2):  # the second start finds nothing to do
+                sessions.init_db(db)
+            row = sessions.get_session(db, "worker-1", "one")
+            self.assertEqual((row["task_id"], row["last_seen"]), ("1.0.1", "2026-01-01T00:00:00Z"))
+            sessions.upsert_heartbeat(db, "worker-1", "two")
+            self.assertEqual(sorted(r["slug"] for r in sessions.list_sessions(db)), ["one", "two"])
+            conn = sqlite3.connect(db)
+            names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+            conn.close()
+            self.assertIn("idx_sessions_slug_seen", names)
+            self.assertNotIn("sessions_by_agent", names)
 
     def test_list_scopes_by_slug(self):
         with TemporaryDirectory() as tmp:
@@ -1655,14 +1695,14 @@ class TestServeHeartbeat(unittest.TestCase):
                 "/api/{slug}/start", "demo", {"task": "1.0.1", "owner": "worker-1"},
                 registry, db)
             self.assertEqual(status, 200)
-            row = sessions.get_session(db, "worker-1")
+            row = sessions.get_session(db, "worker-1", "demo")
             assert row is not None
             self.assertEqual(row["task_id"], "1.0.1")
             status, _ = serve.handle_post(
                 "/api/{slug}/done", "demo", {"task": "1.0.1", "owner": "worker-1"},
                 registry, db)
             self.assertEqual(status, 200)
-            row = sessions.get_session(db, "worker-1")
+            row = sessions.get_session(db, "worker-1", "demo")
             assert row is not None
             self.assertIsNone(row["task_id"])
 
@@ -1676,7 +1716,7 @@ class TestServeHeartbeat(unittest.TestCase):
                 "/api/{slug}/reset", "demo",
                 {"task": "1.0.1", "owner": "worker-1", "base": base}, registry, db)
             self.assertEqual(status, 200)
-            row = sessions.get_session(db, "worker-1")
+            row = sessions.get_session(db, "worker-1", "demo")
             assert row is not None
             self.assertIsNone(row["task_id"])
 
@@ -2395,6 +2435,34 @@ class DefaultTodoTest(unittest.TestCase):
         args = cli.build_parser().parse_args(["tkrun", "adjudicate", "rm -rf x"])
         self.assertIsNone(args.todo_file)
         self.assertEqual(args.command, "rm -rf x")
+
+
+class PlainHttpWarningTest(unittest.TestCase):
+    def test_only_a_token_that_leaves_this_machine_in_the_clear_warns(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("TIDETABLE_ALLOW_HTTP", None)
+            for url in ("http://hub.example", "HTTP://u:pw@hub.example:8471/x"):
+                message = remote.plain_http_warning(url, "sekret")
+                self.assertIn("hub.example over plain http", message)
+                self.assertNotIn("sekret", message)
+                self.assertNotIn("pw", message)
+                self.assertEqual(remote.plain_http_warning(url, ""), "")
+                with mock.patch.dict(os.environ, {"TIDETABLE_ALLOW_HTTP": "1"}):
+                    self.assertEqual(remote.plain_http_warning(url, "sekret"), "")
+            self.assertTrue(remote.plain_http_warning("http://127.0.0.1.example", "sekret"))
+            for url in ("https://hub.example", "http://localhost:8471", "http://127.0.0.1:1",
+                        "http://[::1]:8471/"):
+                self.assertEqual(remote.plain_http_warning(url, "sekret"), "", url)
+
+    def test_a_command_warns_on_stderr_and_keeps_stdout_clean(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(remote, "request", return_value=(200, {"ready": []})), \
+                redirect_stdout(out), redirect_stderr(err):
+            os.environ.pop("TIDETABLE_ALLOW_HTTP", None)
+            cli.main(["--server", "http://hub.example", "--token", "sekret", "ready", "demo"])
+        self.assertIn("plain http", err.getvalue())
+        self.assertEqual(json.loads(out.getvalue()), {"ready": []})
 
 
 class TestRemoteClient(unittest.TestCase):

@@ -1597,6 +1597,20 @@ class HubModeTests(unittest.TestCase):
         data = json.loads(self.hub_todo.read_text(encoding="utf-8"))
         return next(t["status"] for p in data["phases"] for t in p["tasks"] if t["id"] == tid)
 
+    def test_a_run_over_plain_http_warns_once_not_on_every_call(self):
+        warning = "Warning: the token goes to hub.example over plain http"
+        with mock.patch("tidetable.remote.plain_http_warning", return_value=warning):
+            code, out = self.run_hub()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count(warning), 1, out)
+
+    def test_calls_from_a_run_do_not_repeat_the_warning(self):
+        runner = mock.Mock(hub={"server": "http://hub.example", "token": "t", "project": "p"},
+                           owner="o", root=self.s.root)
+        with mock.patch.object(tkrun, "run_proc") as ran:
+            tkrun.Runner.tk(runner, "list", "p")
+        self.assertEqual(ran.call_args.kwargs["env"]["TIDETABLE_ALLOW_HTTP"], "1")
+
     def test_done_closes_the_task_on_the_hub_and_commits_code_locally(self):
         code, out = self.run_hub("done")
         self.assertEqual(code, 0, out)

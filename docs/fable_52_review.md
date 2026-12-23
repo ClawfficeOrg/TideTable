@@ -2,7 +2,7 @@
 
 Quick review of `main` at `d650c41`. Nothing was changed.
 
-**Status (2026-12-22):** H1, H2, H3, M1–M17, L2–L4, L9–L14 are fixed,
+**Status (2026-12-22):** H1, H2, H3, M1–M17, L2–L6, L9–L14 are fixed,
 each marked below with its helper and test. The two AGENTS.md notes under Check results are
 fixed too. Every item in the suggested order is done; only the other Low
 items are open.
@@ -293,8 +293,14 @@ its task stays queued, in the same round (last `look_defer` time), with the same
 - **L5. Admin and machine tokens go over plain `http://` without a warning.**
   `mint.py:73-83`, `register.py:85-93`, `remote.py:236`. `mint --save` also puts the token
   on a `setx` command line.
+  *Fixed 2026-12-22: `remote.plain_http_warning` (also in `tkrun` and the TUI) and
+  `mint._set_user_env`. Tests: `PlainHttpWarningTest`, `AdminTokenOverHttpTest`,
+  `SaveUserEnvTest`.*
 - **L6. Session rows are keyed by `agent_id` alone.** `sessions.py:27-39`: a write token for
   project A can heartbeat as an agent of project B and move its presence row to A.
+  *Fixed 2026-12-22: the key is `(slug, agent_id)`, with `sessions._migrate` and
+  `002_sessions_key.sql`. Tests: `test_the_same_agent_id_in_two_projects_is_two_rows`,
+  `test_a_table_keyed_by_agent_alone_is_rebuilt_with_its_rows`.*
 - **L7. `"*"` as a slug is half-supported.** `allowed_slugs` treats it as full access
   (`serve.py:167`); `bearer_auth` does not (`serve.py:136`). Unreachable through the hub
   mint, which checks slugs against the registry.

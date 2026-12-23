@@ -38,8 +38,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
-    agent_id TEXT PRIMARY KEY,
-    slug TEXT,
+    agent_id TEXT NOT NULL,
+    slug TEXT NOT NULL,
     task_id TEXT,
     repo TEXT,
     branch TEXT,
@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     model TEXT,
     detail TEXT,
     last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
-    lease_expires_at TIMESTAMPTZ
+    lease_expires_at TIMESTAMPTZ,
+    PRIMARY KEY (slug, agent_id)
 );
 
 CREATE TABLE IF NOT EXISTS machine_tokens (

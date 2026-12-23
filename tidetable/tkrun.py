@@ -983,6 +983,7 @@ class Runner:
             # The token stays in the environment, out of argv and `ps`.
             head = ["--server", self.hub["server"]]
             env["TIDETABLE_TOKEN"] = self.hub.get("token", "")
+            env["TIDETABLE_ALLOW_HTTP"] = "1"    # `preflight` warned once; not on every call
         else:
             head = ["--local"]    # a $TIDETABLE_SERVER in the environment must not hijack a path
         return run_proc([sys.executable, "-m", "tidetable", *head, *args], self.root, env=env)
@@ -1881,6 +1882,11 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
         if not shutil.which("git"):
             raise RuntimeError("git not in PATH")
         if self.hub:
+            from tidetable import remote
+
+            warning = remote.plain_http_warning(self.hub["server"], self.hub.get("token", ""))
+            if warning:
+                self.say(warning)
             r = self.tk("list", self.todo_arg, "--json")
             if r.code:
                 raise RuntimeError(f"hub {self.hub['server']} project '{self.todo_arg}' "
