@@ -1,7 +1,7 @@
 # TKRun
 
 **TKRun.** `tidetable tkrun run <todo.json>` (`overnight run` is a kept alias)
-works through a todo file unattended, one task at a time, inside a **git
+works through a todo file unattended, one task at a time (or `--jobs N` at once), inside a **git
 worktree** on a throwaway branch `tkrun/<date>` cut from the base branch.
 Your own checkout is never edited (dirty, on another branch, open in an editor:
 all fine), and the branch is never merged: you review and merge it in the

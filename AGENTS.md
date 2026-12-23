@@ -21,6 +21,12 @@ tidetable/agents.py                 Tier -> provider/model resolution
 tidetable/integrations.py           `integrations list|install|uninstall` for the sidebar adapters
 tidetable/tkrun.py                  Unattended runner TKRun (`tkrun run|init|stop|kill`, `overnight` alias), the one supervisor
 tidetable/runs.py                   Live run state (pid / STOP / KILL / log) read by the sidebar
+tidetable/sidebar.py                Budgeted sidebar payload for the harness panels
+tidetable/claude_hook.py            Claude Code PreToolUse hook that asks TKRun's adjudicator
+tidetable/serve.py                  The hub: single-writer HTTP API over cli.py, no DAG logic
+tidetable/sessions.py               Agent presence (one row per agent and project)
+tidetable/tokens.py                 Machine tokens; mint.py and register.py are their commands
+tidetable/projector.py              Optional Postgres read projection of the hub
 tidetable/remote.py                 `--server` client: argv -> hub HTTP route, no logic
 tidetable/tui.py                    `tidetable tui`: finds tidetable-tui, builds the (tmux) command line, no logic
 tui/                                tidetable-tui, the ratatui front end (Rust, not in the wheel; `cd tui && cargo test`)
@@ -33,7 +39,10 @@ ralph/ralph-json.sh                    Thin wrapper that execs the CLI, no logic
 skills/tidetable/SKILL.md           Hermes skill describing the format
 tests/test_cli.py                      stdlib unittest suite (tests/test_tui.py covers `tidetable tui`)
 examples/                              simple-project, zoidmatter-v7
-docs/                                  philosophy, integration-guide, memory, module-plan, notes
+docs/                                  philosophy, integration-guide, permissions, tkrun, memory, module-plan, rust-port, notes
+integrations/                          sidebar adapters: opencode, pi, paseo, openchamber, codex
+web/                                   SvelteKit read-only dashboard
+docker-compose.yml, deploy/            the hub container, its project registry and Postgres migrations
 ```
 
 ## Commands you will need
@@ -118,8 +127,8 @@ agents on one task, which is the failure this whole file exists to prevent. A
 task with no `lease_expires_at` counts as expired, so pre-0.5 files still work.
 
 **`touches` is scheduling input, not documentation.** `ready --disjoint` and
-`next --disjoint` use `paths_conflict` — equal paths, or one a directory
-containing the other — to keep two agents out of the same file, and in-progress
+`next --disjoint` use `paths_conflict` — equal paths, one a directory
+containing the other, or patterns that can meet, after `norm_path` — to keep two agents out of the same file, and in-progress
 tasks hold their paths. Keep the greedy selection in ID order: a supervisor that
 gets a different set each call cannot reason about what it dispatched.
 
@@ -257,8 +266,10 @@ with its index row, in the commit message.
 - Comments explain *why*, not *what*. The existing ones flag the bug a piece of
   code prevents; match that.
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
-- Bump `version` in `pyproject.toml` and `__version__` in
-  `tidetable/__init__.py` together, and add a `CHANGELOG.md` entry.
+- Bump the version everywhere at once: `version` in `pyproject.toml`,
+  `__version__` in `tidetable/__init__.py`, `tui/Cargo.toml` with its
+  `Cargo.lock` entry, and the Codex plugin's `plugin.json`. Move the
+  `CHANGELOG.md` entries from Unreleased to a dated heading, then tag `vX.Y.Z`.
 
 ## Working on a TideTable todo file
 

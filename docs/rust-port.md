@@ -14,7 +14,7 @@ allowed to change anything TKRun can observe.
 
 ## 1. Why the split falls where it does
 
-`tkrun.py` is 2,087 lines and has exactly one dependency on core: a single
+`tkrun.py` is about 2,600 lines and has exactly one dependency on core: a single
 method that shells out.
 
 ```python
@@ -29,7 +29,7 @@ def tk(self, *args: str) -> Proc:
     return run_proc([sys.executable, "-m", "tidetable", *head, *args], self.root, env=env)
 ```
 
-Eleven call sites, all through that method, all in the same shape
+Twelve call sites, all through that method, all in the same shape
 (`<command> <todo_or_slug> <args> --json?`). Nothing else in `tkrun.py`
 imports core logic; it imports `jsonio._pid_alive` and three constants from
 `runs.py` (`RUN_DIR_NAME`, `LEGACY_RUN_DIR_NAME`, `control_dir`), and the rest
@@ -55,7 +55,7 @@ Everything in this document is the set of facts that makes that line safe.
 
 | Module | Lines | Why it stays |
 | --- | --- | --- |
-| `tkrun.py` | 2,087 | Unstable; Windows process-tree kills; lane windows; quick fixes matter |
+| `tkrun.py` | ~2,600 | Unstable; Windows process-tree kills; lane windows; quick fixes matter |
 | `tui.py` | 81 | Already a launcher shim that finds and execs `tidetable-tui` |
 | `integrations.py` | 249 | Writes each harness's own config file; no core logic |
 | `claude_hook.py` | 94 | Harness hook, spawned per tool call |

@@ -20,7 +20,12 @@ tidetable/sidebar.py                  Budgeted sidebar payload for harness panel
 tidetable/integrations.py             `integrations list|install|uninstall` adapters
 tidetable/tkrun.py                     TKRun: unattended runner (`tkrun`, `overnight` alias)
 tidetable/runs.py                      Live run state (pid/STOP/KILL/log) read by the sidebar
+tidetable/claude_hook.py              PreToolUse hook: asks TKRun's adjudicator
 tidetable/serve.py                    Single-writer HTTP API (`serve`)
+tidetable/remote.py                   `--server` client for it
+tidetable/mint.py, register.py        `mint-token`, `register-project`
+tidetable/tui.py                      `tidetable tui`: launches the binary
+tui/                                  tidetable-tui, the terminal UI (Rust)
 tidetable/projector.py                Projection + presence for the hub
 tidetable/sessions.py                 Session/token handling for the hub
 tidetable/tokens.py                   Machine token hashing/validation
@@ -29,29 +34,31 @@ tidetable/schema/todo-v1.schema.json  JSON Schema (draft 2020-12), package data
 scripts/tidetable.py                  Thin shim -> tidetable.cli.main
 ralph/ralph-json.sh                      Thin wrapper -> tidetable CLI
 skills/tidetable/SKILL.md             Hermes skill
-integrations/                            opencode, pi, paseo, openchamber adapters
+integrations/                            opencode, pi, paseo, openchamber, codex adapters
 web/                                     SvelteKit read-only dashboard
 docker-compose.yml                       VPS hub, built from this repo (git pull && compose up)
 .env.example                             TK_API_TOKEN starter for the compose file
 deploy/                                  compose.yml, compose.vps.yml (superseded), migrations, registry.json
-tests/                                   stdlib unittest suite (test_cli, sidebar,
-                                         overnight (compat shim), integrations, projector, tokens)
+tests/                                   stdlib unittest suite (cli, sidebar, tkrun, tui,
+                                         codex, integrations, projector, tokens, mint, register)
 .github/workflows/ci.yml                 Python, TUI and web checks (Linux/Windows; web on Linux)
-docs/                                    philosophy, integration guide, memory,
-                                         module-plan, notes, tkrun,
+docs/                                    philosophy, integration guide, permissions,
+                                         memory, module-plan, rust-port, notes, tkrun,
                                          singularity.lanes
 examples/                                simple-project, zoidmatter-v7
 pyproject.toml                           setuptools packaging, console script
 ```
 
-## Current State (2026-10-12, v0.8.0 + unreleased)
+## Current State (2026-12-23, v0.13.0)
 
 - v0.1 scaffold (Aug 27 2026) → hardened (Sep 2) → v0.2.0 rework (Sep 8),
   which fixed everything raised in the `docs/notes.md` review → v0.3.0 (Sep 8),
   which added the agent provider/model config → v0.4.0 (Sep 8), provider presets
   → v0.5.0 (Sep 8), parallel execution → v0.6.0 (Sep 21), the VPS hub →
-  v0.7.0 (Sep 23), harness sidebars → v0.8.0 (Oct), `add-phase` → unreleased:
-  TKRun and the integrations installer.
+  v0.7.0 (Sep 23), harness sidebars → v0.8.0 (Oct 12), `add-phase` → v0.9.0
+  (Oct 12), the rename from TaskerKeeper → v0.10.0 (Oct 13), hub-aware sidebar
+  and TKRun → v0.11.0 (Oct 14), `tkrun` canonical → v0.12.0 (Oct 17), the TUI →
+  v0.13.0 (Dec 23), below. `v0.13.0` is the first git tag.
 - Schema now ships as package data, so `pip install .` works, not just
   `pip install -e .`. Verified from site-packages in a clean venv.
 - Scheduling is complete: `ready` lists every runnable task, `start` claims one,
@@ -95,6 +102,13 @@ pyproject.toml                           setuptools packaging, console script
   live `run` section. `tkrun kill` hard-stops with a sentinel plus a process-tree
   signal; leased `lanes` route a reservation-window provider to a fallback. See
   `docs/tkrun.md` and `docs/singularity.lanes.md`.
+- v0.13.0: every TUI action works against a hub, with a project picker; stale hub
+  writes are refused against a `base` and listed by `conflicts`; `edit` changes a
+  task's plan fields; a Codex side panel; and the fixes from
+  `docs/fable_52_review.md`, all closed. Roadmap phases 5.0 (Rust core) and 6.0
+  (multi-user hub) have not been started.
+- The repo's `docs/todo.json` and the hub's `tidetable` project are two copies that
+  do not sync. Make a status change in both.
 - Tests are stdlib `unittest`, run on Linux and Windows in CI against a
   non-editable install.
 
@@ -115,8 +129,8 @@ environment artifact, not a code failure.
   `--owner`, else `TIDETABLE_OWNER`, else `host:pid`; lease from `--lease`,
   else `TIDETABLE_LEASE_MINUTES`, else 60 minutes.
 - **Disjoint fan-out.** `ready --disjoint` / `next --disjoint` filter by
-  `touches` overlap (`paths_conflict`: equal, or one a directory containing the
-  other), counting in-progress tasks as holding their paths. Greedy in ID order
+  `touches` overlap (`paths_conflict`: equal, one a directory containing the
+  other, or patterns that can meet), counting in-progress tasks as holding their paths. Greedy in ID order
   so the result is stable. Plain `ready` reports the overlaps as a warning.
 - **Event log.** `<file>.events.jsonl`, one JSON line per transition, written
   inside the lock, best-effort. `history` replays it. `TIDETABLE_EVENTS=0`
@@ -211,7 +225,7 @@ What changed in one long dogfooding session driving Swaygent with
   jq implementation and had already drifted (different ordering, different
   `done` enforcement, a tautological `select`, a `// "none"` that never fired).
   It is now a wrapper that execs the CLI. jq is no longer a dependency.
-- **Only `done` satisfies a task prerequisite**, but `cancelled` and `moved`
+- **Only `done` and `needs_human_look` satisfy a task prerequisite**, but `cancelled` and `moved`
   count toward *phase* completion. Cancelled work is not coming back, so it
   should not stall a phase; but silently treating it as a satisfied dependency
   would hide a real planning error, so `validate` warns instead.
@@ -305,7 +319,8 @@ What changed in one long dogfooding session driving Swaygent with
 - `cli.py` still fuses scheduling logic, rendering, and argparse. Splitting it
   into an importable core is the next structural change — see
   `docs/module-plan.md`.
-- Not published to PyPI; consumers clone. Also in `docs/module-plan.md`.
+- Not published to PyPI; consumers clone. The name `tidetable` is taken there by an
+  unrelated library, so never document `pip install tidetable`. See `docs/module-plan.md`.
 - Markdown → JSON conversion is not implemented, by decision rather than
   omission.
 - No GitHub Issues sync (see `docs/philosophy.md` "Future Directions").

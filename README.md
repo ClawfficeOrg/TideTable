@@ -61,6 +61,7 @@ and is never defaulted.
 | `add-phase <file> --phase <id> --title <t>` | Insert a phase (`--goal`, `--prereq` repeatable phase IDs, `--after`/`--before` anchor; also `POST /api/<slug>/add-phase`) |
 | `release <file> [phase]` | The tag a completed phase ships as. Prints it by default; `--tag` actually creates it |
 | `history <file>` | Replay the append-only event log. `--task <id>` filters, `--limit N` tails |
+| `conflicts <slug>` | Writes the hub refused because the task had changed since the caller decided. Read-only; use with `--server` |
 | `convert <file>` | Render the JSON as markdown for human review (one-way) |
 | `agents show` | The resolved provider/model for every agent tier, and where each setting came from |
 | `agents providers` | List the built-in provider presets and which one is active |
@@ -69,6 +70,9 @@ and is never defaulted.
 | `agents unset <tier>` | Drop a tier, or `--key` one setting, from a scope |
 | `agents path` | Print the config file a scope writes to |
 | `serve [--port 8471] [--bind 127.0.0.1]` | Single-writer core API over HTTP: GET reads, locked POST writes, heartbeats, and an SSE stream — all delegating to the same DAG logic, never a second implementation |
+| `mint-token <slug>` | Make a machine token for one project (`--scope`, `--days`, default 90), on a hub or locally. Shown once; `--save` stores it in your user environment |
+| `register-project <slug> --name <n> --repo-url <url>` | Add a project to the hub's registry, on a hub or in the local file |
+| `tui [file \| slug]` | Open the terminal UI, see [Terminal UI](#terminal-ui) |
 | `sidebar <file> [--width 80] [--height 40]` | Budgeted sidebar payload for harness panels: current, concurrent (disjoint), upcoming, current-phase tree, overall tree, and a live `run` section (TKRun status, branch, deadline, last log line) — sections cut to room with `more` counts instead of silent drops |
 | `tkrun run <file> [--hours 8] [--dry-run] [--jobs N] [--task ID] [--follow]` | Unattended runner (**TKRun**; `overnight` is a kept alias): claims each ready task, runs its tier's agent headless in its own git worktree on `tkrun/<date>`, gates it with *your* commands, reviews, commits, closes. Commits only there: never merges or touches the base branch, and pushes its own branch only if you set `push`. `--jobs N` runs up to N tasks at once, one worktree each, only disjoint `touches` together; `--task ID` (repeatable) narrows the run to named tasks; `--follow` echoes output live. `tkrun init` writes `.tidetable/tkrun.json` from the detected stack; `tkrun stop` ends a run after the current task; `tkrun kill` hard-stops now (sentinel plus process-tree signal). Leased lanes route a reservation-window provider to a fallback when the window closes. See [docs/tkrun.md](docs/tkrun.md) |
 | `integrations list\|install\|uninstall <name\|all>` | Wire `integrations/` (opencode, pi, paseo, openchamber, [codex](integrations/codex/README.md)) into the tools that load them: runs `paseo plugin install` on the Paseo plugin (`--paseo-dir` keeps the old symlink), adds the opencode `tui.json` entry without touching your other plugins, runs `pi install`, prints the OpenChamber folder and Codex right sidebar setup commands. Needs a checkout; `--dry-run` previews |
@@ -168,6 +172,9 @@ mounts `./projects` for the todo files it writes, and mounts
 the shared `proxy-public` network; the `/api` route carries no forwardAuth, so
 machine agents authenticate with the bearer token at the app layer.
 
+Keep `TK_API_TOKEN` for yourself: it opens every project. Give each machine its
+own token with `tidetable mint-token <slug>`, which opens only that project.
+
 ## History
 
 Status fields are overwritten in place, so the todo file cannot answer "how many
@@ -177,8 +184,8 @@ times did this task get reset, and by whom". An append-only log beside it can:
 tidetable history docs/todo-v7.json --task 7.0.1
 ```
 
-Every `start`, `done`, `reset`, `status`, `add`, and `release` appends one JSON
-line to `<file>.events.jsonl`. Set `TIDETABLE_EVENTS=0` to turn it off (a hub still logs its own writes).
+Every change (`start`, `done`, `look-defer`, `look-clear`, `reset`, `status`, `add`,
+`edit`, `add-phase`, `release`) appends one JSON line to `<file>.events.jsonl`. Set `TIDETABLE_EVENTS=0` to turn it off (a hub still logs its own writes).
 
 ## Which Model Runs a Task
 
@@ -381,10 +388,18 @@ TideTable/
 ├── tidetable/
 │   ├── cli.py                  # All CLI logic
 │   ├── agents.py               # Tier → provider/model resolution
-│   ├── jsonio.py               # Atomic writes + the file lock
+│   ├── jsonio.py               # Atomic writes, the file lock, the event log
+│   ├── serve.py                # The hub (HTTP API); remote.py is its client
+│   ├── tkrun.py                # TKRun, the unattended runner
+│   ├── sidebar.py              # Payload for the harness panels
+│   ├── tui.py                  # Launches tidetable-tui
 │   ├── __main__.py             # python -m tidetable
 │   └── schema/
 │       └── todo-v1.schema.json # JSON Schema, shipped as package data
+├── tui/                        # tidetable-tui, the terminal UI (Rust)
+├── web/                        # Read-only dashboard (SvelteKit)
+├── integrations/               # opencode, pi, paseo, openchamber, codex
+├── deploy/                     # Hub registry and Postgres migrations
 ├── ralph/
 │   └── ralph-json.sh           # Thin wrapper around the CLI
 ├── scripts/
@@ -393,10 +408,13 @@ TideTable/
 │   └── tidetable/
 │       └── SKILL.md            # Hermes skill for AI models
 ├── tests/
-│   └── test_cli.py             # stdlib unittest suite
+│   └── test_*.py               # stdlib unittest suite
 ├── docs/
 │   ├── philosophy.md           # Why this exists
 │   ├── integration-guide.md    # ZoidMatter + standalone setup
+│   ├── tkrun.md                # Unattended runs
+│   ├── permissions.md          # Who approves a shell command
+│   ├── rust-port.md            # Plan: Rust core
 │   ├── module-plan.md          # Plan: importable core, exit codes, PyPI
 │   └── memory.md               # Project state for agents
 ├── examples/

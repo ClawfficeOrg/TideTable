@@ -1,7 +1,7 @@
 ---
 name: tidetable
 description: "Use when creating, reading, or managing TideTable JSON todo files. Structured task management with dependency DAG, parallel groups, and semver mapping."
-version: 2.5.0
+version: 2.6.0
 author: KITT (ClawfficeOrg)
 license: MIT
 metadata:
@@ -23,7 +23,7 @@ Task management for autonomous agents using structured JSON instead of markdown.
 
 ## File Format
 
-TideTable uses JSON files (typically `docs/todo-v{N}.json`) with this structure:
+TideTable uses JSON files (typically `docs/todo.json`, one per project) with this structure:
 
 ```json
 {
@@ -70,8 +70,8 @@ Each task has:
 ### Key Fields
 
 - **`id`**: Stable identifier. Format: `PHASE.SEQUENCE`. Never changes.
-- **`status`**: `pending`, `in_progress`, `done`, `cancelled`, `moved`
-- **`prerequisites`**: Task IDs that must be `done` before this can start. THIS IS THE KEY FEATURE.
+- **`status`**: `pending`, `in_progress`, `done`, `needs_human_look`, `cancelled`, `moved`
+- **`prerequisites`**: Task IDs that must be `done` (or `needs_human_look`) before this can start. THIS IS THE KEY FEATURE.
 - **`touches`**: File paths this task owns. `ready --disjoint` uses them to emit a set that is safe to dispatch together — two tasks whose paths overlap are never handed out at once.
 - **`parallel_group`**: A label for related work. Purely descriptive: it does not schedule, gate, or order anything. Use `prerequisites` for real ordering.
 - **`complexity`**: `Low` / `Medium` / `High` / `Very High`. With no `agent`, this picks the tier (Low→basic, Medium→mid, High→pro, Very High→flagship, unless a tier's `complexity_range` says otherwise).
@@ -89,8 +89,8 @@ the whole runnable set, `tidetable next <file> --json` for a single task.
 The rule the CLI applies, if you must reason about it directly:
 
 1. Load the JSON file
-2. Collect all task IDs with `status: "done"`, and all phases whose tasks are
-   all `done` / `cancelled` / `moved`
+2. Collect all task IDs with status `done` or `needs_human_look`, and all phases
+   whose tasks are all `done` / `needs_human_look` / `cancelled` / `moved`
 3. A task is runnable when `status: "pending"`, every entry in its
    `prerequisites` is in the done set, AND every entry in its phase's
    `prerequisites` is a complete phase
@@ -102,7 +102,7 @@ The rule the CLI applies, if you must reason about it directly:
 ### Check Dependencies
 
 For a task like `7.1.1` with `prerequisites: ["7.0.1", "7.0.2", "7.0.3", "7.0.4"]`:
-- All four prerequisite tasks must have `status: "done"`
+- All four prerequisite tasks must be `done` or `needs_human_look`
 - Only then can `7.1.1` start
 
 ### Parallel Execution
@@ -115,7 +115,8 @@ tidetable ready docs/todo-v7.json --disjoint --json
 
 - `ready` is everything runnable; `--disjoint` is everything runnable that does
   not collide on `touches` paths, including against tasks already in progress
-- Paths collide when equal, or when one is a directory containing the other
+- Paths collide when equal, when one is a directory containing the other, or when
+  a `*`, `?` or `**` pattern could match both; letter case and `..` do not hide it
 - Skipped tasks come back under `deferred` with what they collided with
 - Each worker still calls `start --owner <name>` before touching code
 - `parallel_group` is a reading aid, not an input to any of this
@@ -255,6 +256,11 @@ tidetable start docs/todo-v7.json 7.0.1 --owner worker-3
 tidetable done docs/todo-v7.json 7.0.1 --changelog "Added the Go SDK"
 tidetable reset docs/todo-v7.json 7.0.1
 
+# Finished, but a person must check the running app: unblocks dependents like done
+tidetable look-defer docs/todo-v7.json 7.0.1 --note "check the sidebar colours"
+tidetable look-queue docs/todo-v7.json -v           # what is waiting, with its criteria
+tidetable look-clear docs/todo-v7.json 7.0.1        # a person looked; --reject sends it back
+
 # Release for a finished phase: report, then tag
 tidetable release docs/todo-v7.json 7.1
 tidetable release docs/todo-v7.json 7.1 --tag
@@ -287,7 +293,9 @@ tidetable convert docs/todo-v7.json -o docs/todo-v7.md
 
 # Single-writer core API (VPS hub): same DAG logic over HTTP, never a second implementation
 tidetable serve --port 8471 --registry deploy/registry.json
-# GET /api/<slug>/ready|next|list|deps|history|validate|parallel, POST .../start|done|reset|status|add|add-phase|edit|look-defer|look-clear|heartbeat, GET /api/stream (SSE)
+# GET /api/projects, GET /api/<slug>/ready|next|list|deps|history|look-queue|validate|parallel|conflicts|base|sessions|sidebar, POST .../start|done|reset|status|add|add-phase|edit|look-defer|look-clear|heartbeat, GET /api/stream (SSE)
+# A write the hub refuses as stale (409, "conflict": true) means the task changed: re-read it, then decide again
+tidetable mint-token myproj                         # a machine token for one project
 
 # Harness sidebars: budgeted current/concurrent/upcoming/phase-tree/overall payload
 tidetable sidebar docs/todo-v7.json --width 80 --height 40 --json
@@ -348,7 +356,7 @@ unattended; `tkrun` is the unattended entry point.
 
 ### How an unattended command is approved
 
-Today TKRun decides every command with static lists, passed to `claude -p` or
+TKRun first checks every command against static lists, passed to `claude -p` or
 written into a temporary `opencode.json`:
 
 - `BASE_SHELL_ALLOW` — read-only inspection (`git status|diff|log|show`, `ls`),
@@ -370,15 +378,14 @@ model, a network error, a low confidence, or an unexpected verdict all mean deny
   `_PORT` (or the `.tkrun/adjudicator.json` discovery file) and asks the
   service. Credentials are env-only (`TIDETABLE_DECISION_ENDPOINT`,
   `TIDETABLE_DECISION_API_KEY`, `TIDETABLE_DECISION_MODEL`), never in the config.
-- Only opencode is wired for the runtime hook today: the generated `opencode.json`
-  registers `integrations/opencode/tk-adjudicator.ts`, which throws on a non-allow
-  answer in the `execute.before` hook (aborting the tool). claude still falls back
-  to its static `--allowedTools`/`--disallowedTools`.
+- Both agent CLIs are wired. opencode loads `integrations/opencode/tk-adjudicator.ts`,
+  which throws on a non-allow answer; `claude -p` gets a `PreToolUse` hook for Bash
+  (`tidetable/claude_hook.py`) that answers allow or deny.
 - Every verdict is appended to `<run dir>/adjudicator.jsonl`. Try one without a
   run: `tidetable tkrun adjudicate docs/todo.json "rm -rf /"`.
 
-Until it is on, an unlisted command is simply not allowed: the static lists are
-the whole model.
+Until it is on, an unlisted command is never silently run: the agent CLI asks the
+person. See `docs/permissions.md`.
 
 The prompt also forbids printing env vars, `.env` files and credentials, and
 `SECRET_DENY` blocks `env`, `printenv`, `set`, `git config --list`, `cat *.env*`

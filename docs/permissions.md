@@ -27,9 +27,9 @@ things change because of that:
   environment and permission lists itself. There is no flag that turns an
   attended session unattended; `tkrun` is the unattended entry point.
 
-### Static lists (what runs today)
+### Static lists
 
-Every command is decided by lists in `tidetable/tkrun.py`, passed to
+Every command is first checked against lists in `tidetable/tkrun.py`, passed to
 `claude -p` or written into a temporary `opencode.json` for the call:
 
 | List | Meaning |

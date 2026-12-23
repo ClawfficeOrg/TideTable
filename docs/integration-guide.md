@@ -97,8 +97,9 @@ that ralph consumes.
 
 1. **Install the CLI** (the schema travels with it — you do not copy it around):
    ```bash
-   pip install tidetable
+   pip install git+https://github.com/ClawfficeOrg/TideTable.git@v0.13.0
    ```
+   Not `pip install tidetable`: that name on PyPI is an unrelated library.
 
 2. **Create your first todo file**:
    ```bash
@@ -286,8 +287,8 @@ stale-write check counts them.
 
 `tidetable serve` exposes the same DAG logic over HTTP for remote workers
 and the read-only dashboard. It is the single writer: GET routes
-(`ready`, `next`, `list`, `deps`, `history`, `look-queue`, `validate`, `parallel`) call the
-CLI functions and return the `--json` shapes; POST routes (`start`, `done`,
+(`ready`, `next`, `list`, `deps`, `history`, `look-queue`, `validate`, `parallel`, `conflicts`)
+call the CLI functions and return the `--json` shapes, beside `sidebar`, `sessions` and `base`; POST routes (`start`, `done`,
 `reset`, `status`, `add`, `add-phase`, `edit`, `look-defer`, `look-clear`) hold a server lock plus
 `FileLock`, reload inside the lock, and enforce claim leases. `status` only retires a
 task (`cancelled`/`moved`; 400 otherwise) and, like `look-defer` and `done`, answers 409
@@ -295,7 +296,14 @@ for another owner's live claim unless the body sets `force`; `look-defer` also a
 422 for unmet prerequisites. `start` answers 409 for a task that is `done`,
 `needs_human_look`, `cancelled` or `moved`. `look-clear` takes a
 `reject` body flag (`tidetable look-clear SLUG ID --reject` over `--server`) to send the
-task back to `pending` instead of `done`. `POST /api/<slug>/heartbeat` records agent
+task back to `pending` instead of `done`.
+
+Every write to an existing task may carry a `base`, the event count from `GET /api/<slug>/base`
+when the caller decided. If the task changed after it, the hub answers `409` with
+`"conflict": true`, changes nothing and records the refusal (`tidetable conflicts SLUG`).
+`reset` requires one (428 without). `tidetable --server` sends it for you; `--base N` overrides it.
+
+`POST /api/<slug>/heartbeat` records agent
 presence (repo, branch, task) with a 180s staleness horizon, one row per agent and
 project, and
 `GET /api/stream` replays the event log as SSE; a machine token needs the `read`
@@ -303,9 +311,9 @@ scope and sees only its own projects (403 when `?slugs=` names another). To resu
 send the last frame's `id` as `Last-Event-ID` or `?since=`; treat it as opaque.
 `GET /api/projects` lists the
 registry's slugs and names, filtered to the projects the presented machine
-token may open (the shared `TK_API_TOKEN` sees all). Auth is a shared
-`TK_API_TOKEN` bearer today, per-project machine tokens
-(`tidetable/tokens.py`) next. Postgres (`deploy/migrations/001_init.sql`)
+token may open (the shared `TK_API_TOKEN` sees all). Auth is a bearer
+token: the shared `TK_API_TOKEN`, which opens everything, or a per-project machine token from
+`tidetable mint-token SLUG`. Postgres (`deploy/migrations/001_init.sql`)
 is a read projection tailed by `tidetable/projector.py`, never a scheduler. A database made
 before 0.13 also needs `deploy/migrations/002_sessions_key.sql`, applied by hand; the hub's
 own `sessions.db` updates itself.
@@ -431,8 +439,8 @@ TIDETABLE_TODO=docs/todo-v7.json tidetable sidebar --json
 ## Unattended Runs (TKRun)
 
 `tidetable tkrun run <file>` (`overnight` is a kept alias) works through a
-todo file unattended, one task at a time, inside a **git worktree** on a
-throwaway branch `tkrun/<date>`. Your own checkout is never edited, and the
+todo file unattended, one task at a time (or `--jobs N` at once), inside a **git
+worktree** on a throwaway branch `tkrun/<date>`. Your own checkout is never edited, and the
 branch is never merged or tagged, and pushed only if the config sets `push`. You
 review it in the morning. Per
 task: claim, run the tier's agent headless, run *your* gate commands, read-only
@@ -480,10 +488,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pip install tidetable
+      - run: pip install git+https://github.com/ClawfficeOrg/TideTable.git@v0.13.0
       - name: Validate todo JSON files
         run: |
-          for f in docs/todo-*.json; do
+          for f in docs/todo*.json; do
             [ -f "$f" ] && tidetable validate "$f"
           done
 ```

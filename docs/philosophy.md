@@ -34,7 +34,7 @@ TideTable replaces markdown todos with structured JSON that has:
    anything.
 
 2. **Dependency DAG** — Each task declares its prerequisites by ID. A task
-   is eligible only when all its prerequisites are `done`. This enables
+   is eligible only when all its prerequisites are finished. This enables
    non-linear execution paths.
 
 3. **Safe Fan-Out** — `tidetable ready` emits the whole runnable set at
@@ -92,7 +92,8 @@ parser would guess. Model the roadmap in JSON by hand, then `validate`.
   dependency (schema validation is the one thing not worth reimplementing)
 - **No jq** — `ralph/ralph-json.sh` forwards to the CLI rather than
   reimplementing the DAG logic in bash
-- No databases, no servers, no complex setup
+- No database or server needed: one file and the CLI are enough. The hub
+  (`tidetable serve`) is optional, for agents on several machines
 
 ## When to Use What
 

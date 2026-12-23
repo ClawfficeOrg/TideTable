@@ -1,6 +1,7 @@
 # Module Plan — TideTable as a dependency
 
-**Status:** plan, not yet implemented (as of v0.5.0)
+**Status:** plan, not yet implemented (as of v0.13.0). A Rust core is planned too,
+see `docs/rust-port.md`; settle which comes first before starting step 1
 **Goal:** a project can add TideTable as a dependency and drive it from
 Python, instead of cloning the repo and shelling out to a CLI.
 
@@ -17,7 +18,7 @@ in this plan.
 
 ## 1. Split `cli.py` into core, render, and CLI
 
-`tidetable/cli.py` is ~1500 lines holding three unrelated jobs. A consumer
+`tidetable/cli.py` is ~2300 lines holding three unrelated jobs. A consumer
 importing it today gets argparse and a UTF-8 stdout reconfigure as side effects,
 and every function that decides something also prints something.
 
@@ -86,11 +87,11 @@ it ships in its own release with a loud CHANGELOG entry, and
 
 ## 3. Publish to PyPI
 
-`pip install tidetable` should work. Today `README.md` says `git clone`,
+One `pip install` from PyPI should work. Today `README.md` says `git clone`,
 which makes the tool un-dependable in the literal sense.
 
-- Reserve the name; confirm no collision (the `rtk` precedent in this ecosystem
-  is a warning).
+- Pick another name: `tidetable` on PyPI is an unrelated NOAA tide-table library
+  (checked 2026-12-23). The import and command names can stay.
 - Fill in `pyproject.toml` metadata: `description`, `readme`, `license`,
   `authors`, `urls` (Homepage/Changelog/Issues), classifiers,
   `requires-python = ">=3.10"`.
@@ -100,7 +101,7 @@ which makes the tool un-dependable in the literal sense.
   v0.2 already hit once.
 - Add a `release` job to `.github/workflows/`: build with `python -m build`,
   publish with trusted publishing on a tag, after the test matrix passes.
-- Replace the `git clone` block in `README.md` with `pip install tidetable`,
+- Replace the `git clone` block in `README.md` with `pip install <that name>`,
   keeping the checkout instructions under a "from source" heading.
 
 ## 4. Commit to a public Python API

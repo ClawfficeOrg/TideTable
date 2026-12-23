@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-23
+
 ### Added
 
 - The TideTable project action in Codex starts the local panel for `docs/todo.json` and prints its link in the integrated terminal.
@@ -18,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Remote claim detail in the TUI.** In-progress rows show the owner, claim age and lease time left.
 - **`GET /api/projects` is token-scoped.** A machine token saw only the slugs it may open; the shared `TK_API_TOKEN` saw all.
 - **`tidetable edit <file> <id>`** changed a task's plan fields without hand-editing JSON: `--title`, `--goal`, `--tests`, `--complexity`, `--agent`, `--parallel-group`, repeatable `--prereq`/`--touches`/`--success` that replace the whole list, and the matching `--clear-*` flags. Status and claims were never touched; dangling, self or cyclic prerequisites were refused and nothing was written. Every edit appended one `edit` event. Also `POST /api/<slug>/edit` and `tidetable --server`.
+- **Conflict list.** The hub appended every refused write to `<todo>.conflicts.jsonl`, read by `GET /api/<slug>/conflicts` and the read-only `tidetable conflicts <slug>`; nothing replayed them.
+- **`GET /api/<slug>/base`** returned the hub's current event count for a slug.
 - Hub routes `POST /api/<slug>/look-defer` and `look-clear`, and `tidetable --server` support for both (`look-clear --reject` sends the task back to pending).
 
 ### Fixed
@@ -71,10 +75,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tidetable --server` sent `--base N` when given, else fetched the hub's current base just before the write; `reset --force` reached the hub.
 - The hub drains a POST body (up to 64 KiB) before answering 401/403, so a rejected write no longer surfaces as a connection reset.
 
-### Added
+### Changed
 
-- **Conflict list.** The hub appended every refused write to `<todo>.conflicts.jsonl`, read by `GET /api/<slug>/conflicts` and the read-only `tidetable conflicts <slug>`; nothing replayed them.
-- **`GET /api/<slug>/base`** returned the hub's current event count for a slug.
+- **`tidetable-tui` now carries the same version as the CLI.** `tui/Cargo.toml` had stayed at 0.12.0.
+
+### Documentation
+
+- **The integration guide no longer says `pip install tidetable`.** TideTable is not on PyPI; that name belongs to an unrelated NOAA tide-table library. Install from the repository.
+- README now lists `tui`, `conflicts`, `mint-token` and `register-project`, and the guide lists every hub route. The skill, `docs/memory.md` and the layouts were brought up to 0.13.0.
 
 ## [0.12.0] — 2026-10-17
 
