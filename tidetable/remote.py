@@ -185,7 +185,7 @@ def build_request(args) -> tuple[str, str, dict]:
     elif cmd == "edit":
         body = {"task": args.task_id, "owner": _owner(args), **extras}
         for key in ("title", "goal", "tests", "complexity", "agent", "parallel_group",
-                    "planned_start", "estimate_minutes", "due"):
+                    "planned_start", "estimate_minutes", "due", "started_at", "completed_at"):
             value = getattr(args, key)
             if value is not None:
                 body[key] = value
@@ -200,7 +200,9 @@ def build_request(args) -> tuple[str, str, dict]:
                           ("parallel_group", args.clear_parallel_group),
                           ("planned_start", args.clear_planned_start),
                           ("estimate_minutes", args.clear_estimate_minutes),
-                          ("due", args.clear_due)):
+                          ("due", args.clear_due),
+                          ("started_at", args.clear_started_at),
+                          ("completed_at", args.clear_completed_at)):
             if flag:
                 body[key] = None
     elif cmd == "look-defer":

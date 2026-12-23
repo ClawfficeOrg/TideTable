@@ -154,6 +154,8 @@ export interface ReadyTask {
   planned_start?: string;
   estimate_minutes?: number;
   due?: string;
+  started_at?: string;
+  completed_at?: string;
   complexity?: string;
   agent?: string;
   claimed_by?: string;

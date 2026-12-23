@@ -122,7 +122,8 @@ a second gate to `blockers_for`.
 
 **`planned_start`, `estimate_minutes` and `due` schedule nothing either.** They are for
 people and charts. `parse_when` turns a local time into UTC on the calling machine, so
-the hub only accepts a date or a zoned timestamp.
+the hub only accepts a date or a zoned timestamp. `started_at` and `completed_at` are what
+happened: only `set_status` records them, the first value wins, and `pending` clears both.
 
 **A claim is enforced, not advisory.** `start` writes `claimed_by`,
 `claimed_at`, and `lease_expires_at`; anything that leaves `in_progress` clears

@@ -1226,7 +1226,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
         if "parallel_group" in data_in or "parallelGroup" in data_in:
             updates["parallel_group"] = data_in.get(
                 "parallel_group", data_in.get("parallelGroup"))
-        updates.update(_schedule(data_in))
+        updates.update(_schedule(data_in, cli.SCHEDULE_FIELDS + cli.ACTUAL_FIELDS))
         for key, aliases in (("touches", ("touches",)),
                              ("success", ("success",)),
                              ("prerequisites", ("prerequisites", "prereq"))):

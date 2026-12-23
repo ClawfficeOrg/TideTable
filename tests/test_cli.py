@@ -488,6 +488,60 @@ class ScheduleFieldsTest(unittest.TestCase):
         errors, warnings = cli.semantic_errors(todo(phase("1.0", late)))
         self.assertEqual(errors, [])
         self.assertIn("before its planned_start", warnings[0])
+        done = task("1.0.1", "done", started_at="2026-12-30", completed_at="2026-12-29")
+        errors, warnings = cli.semantic_errors(todo(phase("1.0", done)))
+        self.assertEqual(errors, [])
+        self.assertIn("before its started_at", warnings[0])
+
+    def test_start_and_done_record_the_actual_times(self):
+        def times(path):
+            t = json.loads(Path(path).read_text(encoding="utf-8"))["phases"][0]["tasks"][0]
+            return t.get("started_at"), t.get("completed_at")
+
+        clock = [f"2026-12-23T10:00:0{i}Z" for i in range(10)]
+        with TempTodo(todo(phase("1.0", task("1.0.1")))) as path, \
+                mock.patch.object(cli, "utc_now", side_effect=lambda: clock[0]):
+            def at(second, *argv):
+                clock[0] = f"2026-12-23T10:00:0{second}Z"
+                code, out = run(argv[0], path, *argv[1:])
+                self.assertEqual(code, 0, out)
+
+            at(1, "start", "1.0.1", "--owner", "a")
+            at(2, "start", "1.0.1", "--owner", "a")          # a refresh is not a new start
+            self.assertEqual(times(path), ("2026-12-23T10:00:01Z", None))
+            at(3, "look-defer", "1.0.1", "--owner", "a", "--note", "n")
+            at(4, "look-clear", "1.0.1")                     # nor is the look a new finish
+            self.assertEqual(times(path), ("2026-12-23T10:00:01Z", "2026-12-23T10:00:03Z"))
+            listed = json.loads(run("list", path, "--json")[1])["phases"][0]["tasks"][0]
+            self.assertEqual(listed["completed_at"], "2026-12-23T10:00:03Z")
+            at(5, "reset", "1.0.1")
+            self.assertEqual(times(path), (None, None))
+            at(6, "done", "1.0.1")                           # never started, so no start is made up
+            self.assertEqual(times(path), (None, "2026-12-23T10:00:06Z"))
+            at(7, "edit", "1.0.1", "--started", "2026-12-20", "--completed", "2026-12-21T09:00Z")
+            self.assertEqual(times(path), ("2026-12-20", "2026-12-21T09:00:00Z"))
+            self.assertEqual(run("validate", path)[0], 0)
+            at(8, "edit", "1.0.1", "--clear-started")
+            self.assertEqual(times(path), (None, "2026-12-21T09:00:00Z"))
+
+    def test_a_claim_from_an_older_version_supplies_the_start(self):
+        old = task("1.0.1", "in_progress", claimed_by="a", claimed_at="2026-12-20T09:00:00Z",
+                   lease_expires_at="2999-01-01T00:00:00Z")
+        for argv in (("start", "--owner", "a"), ("done", "--owner", "a")):
+            with TempTodo(todo(phase("1.0", dict(old)))) as path:
+                self.assertEqual(run(argv[0], path, "1.0.1", *argv[1:])[0], 0)
+                saved = json.loads(Path(path).read_text(encoding="utf-8"))
+                self.assertEqual(saved["phases"][0]["tasks"][0]["started_at"], old["claimed_at"])
+
+    def test_an_estimate_that_is_not_a_number_does_not_crash_next(self):
+        with TempTodo(todo(phase("1.0", task("1.0.1", estimate_minutes="90")))) as path:
+            self.assertEqual(run("next", path)[0], 0)
+            self.assertEqual(run("validate", path)[0], 1)
+
+    def test_a_fraction_of_a_second_is_read_on_every_python(self):
+        for text in ("2026-12-30T17:00:00.5Z", "2026-12-30T17:00:00.1234567Z"):
+            self.assertTrue(cli.is_when(text), text)
+        self.assertEqual(cli.parse_when("2026-12-30T17:00:00.5Z"), "2026-12-30T17:00:00Z")
 
     def test_they_never_gate_a_task_and_json_reports_them(self):
         future = task("1.0.1", planned_start="2999-01-01", due="2000-01-01", estimate_minutes=5)
@@ -2616,6 +2670,9 @@ class TestRemoteClient(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         code, out, err = self.run_cli("edit", "demo", "1.0.3", "--clear-due", "--estimate", "45m")
         self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("edit", "demo", "1.0.3", "--started", "2026-12-20",
+                                      "--clear-completed")
+        self.assertEqual(code, 0, out + err)
         code, out, err = self.run_cli("add-phase", "demo", "--phase", "1.1", "--title", "P",
                                       "--due", "2027-01-31")
         self.assertEqual(code, 0, out + err)
@@ -2623,10 +2680,11 @@ class TestRemoteClient(unittest.TestCase):
         added = data["phases"][0]["tasks"][2]
         self.assertEqual((added["planned_start"], added["estimate_minutes"]), ("2026-12-28", 45))
         self.assertNotIn("due", added)
+        self.assertEqual(added["started_at"], "2026-12-20")
         self.assertEqual(data["phases"][1]["due"], "2027-01-31")
 
         registry = str(Path(self.tmp.name) / "registry.json")
-        for bad in ({"due": "2026-12-30T10:00"}, {"estimate_minutes": "2h"}):
+        for bad in ({"due": "2026-12-30T10:00"}, {"estimate_minutes": "2h"}, {"completed_at": "soon"}):
             status, _ = serve.handle_post("/api/{slug}/edit", "demo",
                                           {"task": "1.0.3", "owner": "a", **bad}, registry)
             self.assertEqual(status, 400, bad)
