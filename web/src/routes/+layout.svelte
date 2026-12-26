@@ -6,6 +6,7 @@
   <header>
     <a href="/">Projects</a>
     <a href="/access">Access</a>
+    <a href="/credentials">Credentials</a>
     <details>
       <summary>{data.viewer.name}</summary>
       <p>Account ID</p>

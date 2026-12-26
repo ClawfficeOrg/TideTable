@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Identity-bound hub credentials.** The dashboard issues, rotates and revokes personal and service tokens. The hub checks current project grants on each request. Enable `TK_MULTI_USER=1` after [replacing legacy tokens](docs/multi-user.md#replace-legacy-tokens).
 - **`crates/tidetable-core`**, the first piece of the Rust core: the todo model, atomic writes, the event log and the file lock. It has no commands yet and nothing uses it; the Python CLI is unchanged. Rust and Python processes can work on one todo file at the same time. See `docs/rust-port.md`.
 - **Dates and estimates.** A task may carry `planned_start`, `estimate_minutes` and `due`, and a phase `planned_start` and `due`. `add` and `edit` take `--planned-start`, `--estimate` and `--due` (`edit` also the matching `--clear-*`), `add-phase` takes the two dates, and the hub routes take the same fields. `list --json` and `ready --json` report them when set. They are information only: `ready` and `next` ignore them. `validate` refuses a date that does not exist and warns when `due` is before `planned_start`.
 - **Actual start and completion times.** The first `start` records `started_at` on a task, and `done` or `look-defer` records `completed_at`; a return to `pending` removes both. `edit --started` and `--completed` correct them, with matching `--clear-*` flags. `list --json` and `ready --json` report them when set. Tasks finished before this version have neither unless you add them.

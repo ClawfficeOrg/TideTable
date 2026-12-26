@@ -19,11 +19,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 import sys
 import urllib.error
 import urllib.request
 
-from tidetable import tokens as tokens_store
+from tidetable import access, tokens as tokens_store
 from tidetable.jsonio import read_in_place
 from tidetable.remote import warn_plain_http
 from tidetable.serve import DEFAULT_REGISTRY
@@ -67,6 +71,8 @@ def validate_request(body: object, known_slugs: set[str] | None) -> tuple[dict, 
 
 def mint_local(tokens_db: str, request: dict) -> str:
     """Mint into the local tokens database and return the token (shown once)."""
+    if tokens_store.multi_user():
+        raise SystemExit("Use the dashboard Credentials page in multi-user mode")
     tokens_store.init_db(tokens_db)
     return tokens_store.mint(tokens_db, request["slugs"], request["scopes"], request["days"])
 
@@ -187,3 +193,92 @@ def run(args: argparse.Namespace) -> int:
         if saved:
             print(f"saved user env vars: {', '.join(saved)} (open a new terminal to see them)")
     return 0
+
+
+def manage(registry: str, tokens_db: str, actor: str, body: dict, request_id: str) -> dict:
+    """Handle a signed-in dashboard user's request. Never trust a caller-supplied actor."""
+    if not isinstance(body, dict):
+        raise access.AccessError(400, "Expected a credential request")
+    projects = registry_slugs(registry)
+    tokens_store.init_db(tokens_db)
+    path = access.database(registry)
+    with closing(access._connect(path)) as db, db:
+        # Keep revocation, replacement and the audit entry in one SQLite transaction.
+        if Path(tokens_db).resolve() != path.resolve():
+            db.execute("ATTACH DATABASE ? AS credentials", (tokens_db,))
+        db.execute("BEGIN IMMEDIATE")
+        user = access._active(db, actor)
+        if not user or user["status"] != "active":
+            raise access.AccessError(403, "Active membership required")
+        admin = bool(user["admin"])
+        action = body.get("action")
+        if action == "list":
+            return _inventory(db, actor, admin, projects)
+        if db.execute("SELECT 1 FROM audit WHERE request_id=?", (request_id,)).fetchone():
+            raise access.AccessError(409, "Request already applied")
+        if action == "grant-agent":
+            if not admin:
+                raise access.AccessError(403, "Administrator access required")
+            name, project = body.get("name"), body.get("project")
+            if (not isinstance(name, str) or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,47}", name)
+                    or not isinstance(project, str) or project not in projects):
+                raise access.AccessError(400, "Invalid service agent or project")
+            target = "agent:" + name
+            db.execute("INSERT OR IGNORE INTO agents VALUES (?)", (target,))
+            db.execute("INSERT OR IGNORE INTO grants VALUES (?,?,'Agent')", (target, project))
+            access._audit(db, actor, action, target, project, "Agent", request_id)
+            return {"ok": True}
+        if action not in ("issue", "rotate", "revoke"):
+            raise access.AccessError(400, "Unknown credential action")
+        prefix = body.get("prefix")
+        if action == "issue":
+            target = body.get("principal", actor)
+            slugs, scopes = body.get("slugs"), body.get("scopes")
+        else:
+            if not isinstance(prefix, str) or not re.fullmatch("[a-f0-9]{8}", prefix):
+                raise access.AccessError(400, "Provide the public prefix only")
+            row = db.execute("SELECT * FROM machine_tokens WHERE prefix=? AND revoked=0",
+                             (prefix,)).fetchone()
+            if not row or (row["principal"] != actor and not admin):
+                raise access.AccessError(404, "Active credential not found")
+            target = row["principal"]
+            slugs, scopes = json.loads(row["slugs"]), json.loads(row["scopes"])
+            db.execute("UPDATE machine_tokens SET revoked=1 WHERE prefix=?", (prefix,))
+            if action == "revoke":
+                access._audit(db, actor, action, target or "legacy", ",".join(slugs), prefix, request_id)
+                return {"ok": True}
+        if target != actor and not (admin and isinstance(target, str) and target.startswith("agent:")):
+            raise access.AccessError(403, "Only the owner can issue or rotate a personal credential")
+        days = body.get("days", DEFAULT_DAYS)
+        if (type(days) is not int or not 1 <= days <= 365 or not isinstance(slugs, list)
+                or not slugs or not all(isinstance(s, str) and s in projects for s in slugs)
+                or not isinstance(scopes, list) or not scopes
+                or not all(s in ("read", "write") for s in scopes)):
+            raise access.AccessError(400, "Choose registered projects, read/write scopes and 1–365 days")
+        roles = access.current_roles(db, target)
+        if any(s not in roles or ("write" in scopes and not access.can_write(roles[s])) for s in slugs):
+            raise access.AccessError(403, "Credential exceeds current project permissions")
+        new, secret, _ = tokens_store.issue(db, slugs, scopes, days, target)
+        detail = f"{new} {','.join(scopes)} {days}d"
+        if action == "rotate":
+            detail = f"{prefix} → {detail}"
+        access._audit(db, actor, action, target, ",".join(slugs), detail, request_id)
+        return {"prefix": new, "token": secret}
+
+
+def _inventory(db: sqlite3.Connection, actor: str, admin: bool, projects: set[str]) -> dict:
+    """Only public identifiers leave the database on list requests."""
+    principals = [actor]
+    if admin:
+        principals.extend(r[0] for r in db.execute("SELECT id FROM agents ORDER BY id"))
+    grants = {p: access.current_roles(db, p) for p in principals}
+    rows = db.execute("""SELECT principal,prefix,slugs,scopes,expires_at FROM machine_tokens
+                         WHERE revoked=0 AND (principal=? OR ?) ORDER BY created_at DESC""",
+                      (actor, admin))
+    return {
+        "actor": actor, "admin": admin, "projects": sorted(projects) if admin else [],
+        "grants": {p: {s: access.can_write(r) for s, r in roles.items() if s in projects}
+                   for p, roles in grants.items()},
+        "credentials": [dict(r, slugs=json.loads(r["slugs"]), scopes=json.loads(r["scopes"]))
+                        for r in rows],
+    }

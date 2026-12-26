@@ -176,8 +176,10 @@ The optional [dashboard](docs/multi-user.md#run-the-dashboard) supports Authenti
 and Tidepool operator login, team management and per-project access. It stays disabled
 unless you enable the `dashboard` Compose profile.
 
-Keep `TK_API_TOKEN` for yourself: it opens every project. Give each machine its
-own token with `tidetable mint-token <slug>`, which opens only that project.
+Use **Credentials** in the dashboard to issue personal and service agent tokens.
+[Replace legacy credentials](docs/multi-user.md#replace-legacy-tokens) before
+setting `TK_MULTI_USER=1` on the core. Until then the shared `TK_API_TOKEN`
+still opens every project and `tidetable mint-token <slug>` issues legacy tokens.
 
 ## History
 

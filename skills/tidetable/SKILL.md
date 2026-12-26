@@ -298,7 +298,8 @@ tidetable convert docs/todo-v7.json -o docs/todo-v7.md
 tidetable serve --port 8471 --registry deploy/registry.json
 # GET /api/projects, GET /api/<slug>/ready|next|list|deps|history|look-queue|validate|parallel|conflicts|base|sessions|sidebar, POST .../start|done|reset|status|add|add-phase|edit|look-defer|look-clear|heartbeat, GET /api/stream (SSE)
 # A write the hub refuses as stale (409, "conflict": true) means the task changed: re-read it, then decide again
-tidetable mint-token myproj                         # a machine token for one project
+# Multi-user hubs use TIDETABLE_TOKEN from the dashboard Credentials page.
+tidetable mint-token myproj                         # legacy hubs only
 
 # Harness sidebars: budgeted current/concurrent/upcoming/phase-tree/overall payload
 tidetable sidebar docs/todo-v7.json --width 80 --height 40 --json

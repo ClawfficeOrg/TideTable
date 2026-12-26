@@ -57,7 +57,8 @@ test('OIDC callback, session, proxy and logout', async t => {
     const [payload, proof] = req.headers.get('x-tidetable-proof').split('.');
     const message = [req.method, url.slice(env.TK_CORE_URL.length), payload];
     if (req.method === 'POST') {
-      assert.equal(url, env.TK_CORE_URL + '/api/admin/access');
+      assert.ok(['/api/admin/access', '/api/credentials'].includes(new URL(url).pathname));
+      assert.ok(JSON.parse(Buffer.from(payload, 'base64url')).nonce);
       message.push(createHash('sha256').update(await req.text()).digest('hex'));
     }
     assert.equal(proof, createHmac('sha256', env.TK_DASHBOARD_KEY)
@@ -115,6 +116,11 @@ test('OIDC callback, session, proxy and logout', async t => {
   assert.equal(await login({ email: 'sam@example.org' }), 200);
   assert.equal(principal, createHash('sha256').update(JSON.stringify([issuer, 'sam'])).digest('hex'));
   const first = principal;
+  assert.equal((await send('/api/credentials', 'POST', 'https://foreign.example', '{}')).status, 403);
+  const inventory = await send('/api/credentials', 'POST', origin, '{"action":"list"}');
+  assert.equal(inventory.status, 200);
+  assert.equal(inventory.headers.get('cache-control'), 'private, no-store');
+  assert.equal((await send('/api/credentials')).status, 404);
   if (process.env.TEST_DASHBOARD_BUILD === '1') {
     const signin = await (await send('/login')).text();
     assert.ok(signin.includes('Sign in with Tidepool') && signin.includes('Sign in with Authentik'));

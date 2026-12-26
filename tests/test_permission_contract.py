@@ -35,6 +35,8 @@ class TestPermissionContract(unittest.TestCase):
         for route, group in POLICY["routes"].items():
             if "/admin/" in route:
                 self.assertEqual(group, "admin")
+            elif route == "POST /api/credentials":
+                self.assertEqual(group, "personal")
             elif route.startswith("GET "):
                 self.assertEqual(group, "read")
             else:

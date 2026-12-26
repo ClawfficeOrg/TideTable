@@ -9,6 +9,7 @@
     "manage": ["Maintainer"]
   },
   "routes": {
+    "POST /api/credentials": "personal",
     "GET /api/projects": "read",
     "GET /api/stream": "read",
     "GET /api/{slug}/ready": "read",

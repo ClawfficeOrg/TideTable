@@ -16,11 +16,14 @@ import os
 import sqlite3
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
+from uuid import uuid4
 
-from tidetable import serve, tokens
+from tidetable import access, mint, serve, tokens
 
 
 class MintVerifyTest(unittest.TestCase):
@@ -257,6 +260,7 @@ class StreamScopeTest(unittest.TestCase):
             self.assertEqual(serve.stream_scope(headers, None, registry, db),
                              (["a"], False))
 
+    @mock.patch.dict(os.environ, TK_API_TOKEN="shared-secret")
     def test_shared_token_keeps_what_it_asked_for(self):
         with TemporaryDirectory() as tmp:
             _, registry, db = self._token(tmp, ["a"], ["read"])
@@ -318,6 +322,189 @@ class StreamScopeTest(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=5)
+
+
+class BoundCredentialsTest(unittest.TestCase):
+    admin = "a" * 64
+    person = "b" * 64
+
+    def setUp(self) -> None:
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.registry = str(self.root / "registry.json")
+        self.db = str(self.root / "tokens.db")
+        self.access = access.database(self.registry)
+        self.projects = ["alpha", "beta", "other"]
+        todo = self.root / "todo.json"
+        todo.write_text(json.dumps({"phases": [{"id": "1.0", "tasks": [
+            {"id": "1.0.1", "title": "Test", "status": "pending"}]}]}), encoding="utf-8")
+        Path(self.registry).write_text(json.dumps({"projects": [
+            {"slug": s, "todo_path": str(todo)} for s in self.projects]}), encoding="utf-8")
+        env = mock.patch.dict(os.environ, TK_BOOTSTRAP_ADMIN=self.admin, TK_MULTI_USER="1",
+                              TK_API_TOKEN="shared-legacy")
+        env.start()
+        self.addCleanup(env.stop)
+        self.change("bootstrap", name="Admin")
+        self.change("invite", target=self.person, name="Sam")
+        access.change(self.access, self.person, {"action": "accept"}, self.projects, uuid4().hex)
+        self.change("grant", target=self.person, project="alpha", role="Developer")
+        self.change("grant", target=self.person, project="beta", role="Viewer")
+
+    def change(self, action: str, **fields: str) -> None:
+        access.change(self.access, self.admin, dict(action=action, **fields), self.projects, uuid4().hex)
+
+    def manage(self, action: str, actor: str | None = None, **fields: object) -> dict:
+        return mint.manage(self.registry, self.db, actor or self.person, dict(action=action, **fields),
+                           uuid4().hex)
+
+    def issue(self) -> dict:
+        return self.manage("issue", slugs=["alpha"], scopes=["read", "write"])
+
+    def test_rotation_and_revocation(self) -> None:
+        first = self.issue()
+        second = self.manage("rotate", prefix=first["prefix"])
+        self.assertIsNone(tokens.identify(self.db, first["token"]))
+        self.assertEqual(tokens.identify(self.db, second["token"]).principal, self.person)
+        self.assertEqual(tokens.identify(self.db, second["token"]).slugs, ["alpha"])
+        self.assertNotEqual(first["prefix"], second["prefix"])
+        self.manage("revoke", prefix=second["prefix"])
+        self.assertIsNone(tokens.identify(self.db, second["token"]))
+        self.assertEqual(self.manage("list")["credentials"], [])
+
+    def test_replay_and_racing_rotations(self) -> None:
+        request = dict(action="issue", slugs=["alpha"], scopes=["read"])
+        first = mint.manage(self.registry, self.db, self.person, request, "same-request")
+        with self.assertRaisesRegex(access.AccessError, "already applied"):
+            mint.manage(self.registry, self.db, self.person, request, "same-request")
+
+        def rotate(_: int) -> bool:
+            try:
+                self.manage("rotate", prefix=first["prefix"])
+                return True
+            except access.AccessError:
+                return False
+
+        with ThreadPoolExecutor(2) as workers:
+            self.assertEqual(sum(workers.map(rotate, [1, 2])), 1)
+        self.assertEqual(len(self.manage("list")["credentials"]), 1)
+
+    def test_inherited_access_and_scope_intersection(self) -> None:
+        self.change("create-team", target="Testers")
+        self.change("join", team="Testers", target=self.person)
+        self.change("grant", target="Testers", project="beta", role="Developer")
+        both = self.manage("issue", slugs=["alpha", "beta"], scopes=["read", "write"])
+        read = self.manage("issue", slugs=["alpha"], scopes=["read"])
+        self.assertFalse(tokens.resolve(self.db, read["token"], self.access).permits("alpha", "write"))
+        self.change("leave", team="Testers", target=self.person)
+        current = tokens.resolve(self.db, both["token"], self.access)
+        self.assertTrue(current.permits("alpha", "write"))
+        self.assertTrue(current.permits("beta", "read"))
+        self.assertFalse(current.permits("beta", "write"))
+        self.assertFalse(current.permits("other", "read"))
+
+    def test_grant_limits_and_expiry(self) -> None:
+        for project, scope in [("beta", "write"), ("other", "read"), ("alpha", "*")]:
+            with self.assertRaises(access.AccessError):
+                self.manage("issue", slugs=[project], scopes=[scope])
+        with self.assertRaises(access.AccessError):
+            self.manage("issue", principal=self.admin, slugs=["alpha"], scopes=["read"])
+        old = self.issue()
+        self.change("grant", target=self.person, project="alpha", role="Viewer")
+        with self.assertRaises(access.AccessError):
+            self.manage("rotate", prefix=old["prefix"])
+        headers = {"Authorization": "Bearer " + old["token"]}
+        self.assertEqual(serve.bearer_auth(headers, "alpha", "read", self.registry), (True, False))
+        self.assertEqual(serve.bearer_auth(headers, "alpha", "write", self.registry), (False, True))
+        self.assertEqual(serve.bearer_auth(headers, "beta", "read", self.registry), (False, True))
+        with mock.patch("tidetable.tokens.time.time", return_value=10**10):
+            self.assertIsNone(tokens.identify(self.db, old["token"]))
+        self.change("disable", target=self.person)
+        self.assertEqual(serve.bearer_auth(headers, "alpha", "read", self.registry), (False, False))
+
+    def test_agents_rotation_and_isolation(self) -> None:
+        with self.assertRaises(access.AccessError):
+            self.manage("grant-agent", name="runner", project="alpha")
+        self.manage("grant-agent", self.admin, name="runner", project="alpha")
+        cred = self.manage("issue", self.admin, principal="agent:runner",
+                           slugs=["alpha"], scopes=["read", "write"])
+        self.assertEqual(self.manage("list")["credentials"], [])
+        for action in ("rotate", "revoke"):
+            with self.assertRaises(access.AccessError):
+                self.manage(action, prefix=cred["prefix"])
+        new = self.manage("rotate", self.admin, prefix=cred["prefix"])
+        token = tokens.resolve(self.db, new["token"], self.access)
+        self.assertEqual(token.principal, "agent:runner")
+        self.assertTrue(token.permits("alpha", "write"))
+        self.assertFalse(token.permits("beta", "read"))
+        self.change("revoke", target="agent:runner", project="alpha")
+        self.assertFalse(tokens.resolve(self.db, new["token"], self.access).permits("alpha", "read"))
+
+    def test_legacy_database_upgrade(self) -> None:
+        with mock.patch.dict(os.environ, TK_MULTI_USER="0"):
+            _, old, _ = tokens.mint_token(self.db, ["alpha"], ["read"])
+            with closing(sqlite3.connect(self.db)) as conn, conn:
+                conn.execute("ALTER TABLE machine_tokens DROP COLUMN principal")
+            self.assertIsNotNone(tokens.verify_token(self.db, old))
+            new = self.issue()
+            self.assertIsNotNone(tokens.verify_token(self.db, old))
+        self.assertIsNone(tokens.verify_token(self.db, old))
+        self.assertIsNotNone(tokens.identify(self.db, new["token"]))
+
+    def test_open_stream_ends_when_token_is_revoked(self) -> None:
+        credential = self.issue()
+        server = serve.ThreadingHTTPServer(("127.0.0.1", 0), serve._Handler)
+        server.registry = self.registry
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with mock.patch.object(serve, "SSE_POLL_INTERVAL", 0.03):
+            with closing(http.client.HTTPConnection(*server.server_address, timeout=4)) as conn:
+                conn.request("GET", "/api/stream", headers={
+                    "Authorization": "Bearer " + credential["token"]})
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    self.manage("revoke", prefix=credential["prefix"])
+                    self.assertEqual(response.read(), b"")
+
+    def test_hub_uses_live_grants_and_keeps_secrets_out_of_history(self) -> None:
+        server = serve.ThreadingHTTPServer(("127.0.0.1", 0), serve._Handler)
+        server.registry = self.registry
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def request(token: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+            conn = http.client.HTTPConnection(*server.server_address, timeout=5)
+            self.addCleanup(conn.close)
+            conn.request("GET" if body is None else "POST", "/api/" + path,
+                         None if body is None else json.dumps(body),
+                         {"Authorization": "Bearer " + token})
+            response = conn.getresponse()
+            return response.status, json.load(response)
+
+        _, legacy, _ = tokens.mint_token(self.db, ["alpha"], ["read"])
+        for old in (legacy, "shared-legacy"):
+            for path in ("projects", "alpha/list", "stream"):
+                self.assertEqual(request(old, path)[0], 401)
+        credential = self.issue()
+        token = credential["token"]
+        self.assertEqual(request(token, "admin/tokens", {})[0], 403)
+        self.assertEqual(request(token, "credentials", {"action": "list"})[0], 401)
+        self.assertEqual(request(token, "alpha/add", {})[0], 403)
+        self.assertEqual(request(token, "alpha/start", {"task": "1.0.1", "force": True})[0], 403)
+        status, result = request(token, "alpha/start", {"task": "1.0.1", "owner": "worker"})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["owner"], self.person + "/worker")
+        self.assertEqual(request(token, "beta/list")[0], 403)
+        self.assertEqual([p["slug"] for p in request(token, "projects")[1]["projects"]], ["alpha"])
+        self.change("revoke", target=self.person, project="alpha")
+        self.assertEqual(request(token, "projects")[1]["projects"], [])
+        self.assertEqual(request(token, "stream?slugs=alpha")[0], 403)
+        self.assertEqual(request(token, "alpha/list")[0], 403)
+        for file in (self.access, Path(self.db), self.root / "todo.json.events.jsonl"):
+            self.assertNotIn(token.split(".")[1].encode(), file.read_bytes())
+        self.assertNotIn(token, json.dumps(self.manage("list", self.admin)))
 
 
 if __name__ == "__main__":

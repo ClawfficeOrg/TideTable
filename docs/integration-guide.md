@@ -7,7 +7,7 @@ the `todo_file` argument becomes the project slug:
 
 ```bash
 export TIDETABLE_SERVER=https://tk.example.com
-export TIDETABLE_TOKEN=tk_xxxxxxxx.…      # a machine token, or the hub's TK_API_TOKEN
+export TIDETABLE_TOKEN=tk_xxxxxxxx.…      # a personal or agent token from Credentials
 export TIDETABLE_OWNER=laptop-claude-1     # stable agent name; claims are enforced hub-side
 
 tidetable ready tidetable --disjoint
@@ -311,9 +311,11 @@ scope and sees only its own projects (403 when `?slugs=` names another). To resu
 send the last frame's `id` as `Last-Event-ID` or `?since=`; treat it as opaque.
 `GET /api/projects` lists the
 registry's slugs and names, filtered to the projects the presented machine
-token may open (the shared `TK_API_TOKEN` sees all). Auth is a bearer
-token: the shared `TK_API_TOKEN`, which opens everything, or a per-project machine token from
-`tidetable mint-token SLUG`. Postgres (`deploy/migrations/001_init.sql`)
+token may open. Use a personal or agent token from the dashboard’s
+**Credentials** page. With `TK_MULTI_USER=1`, the hub refuses shared and
+unbound credentials for project requests. In compatibility mode the shared
+`TK_API_TOKEN` still opens everything and `tidetable mint-token SLUG` remains
+available. See [migration](multi-user.md#replace-legacy-tokens). Postgres (`deploy/migrations/001_init.sql`)
 is a read projection tailed by `tidetable/projector.py`, never a scheduler. A database made
 before 0.13 also needs `deploy/migrations/002_sessions_key.sql`, applied by hand; the hub's
 own `sessions.db` updates itself.
@@ -324,7 +326,7 @@ trust (a VPN, a container network), `TIDETABLE_ALLOW_HTTP=1` turns the warning o
 
 ```bash
 TK_API_TOKEN=... tidetable serve --port 8471 --registry deploy/registry.json
-curl -H "Authorization: Bearer $TK_API_TOKEN" localhost:8471/api/tidetable/ready
+curl -H "Authorization: Bearer $TIDETABLE_TOKEN" localhost:8471/api/tidetable/ready
 ```
 
 ## Terminal UI (`tidetable-tui`)

@@ -47,6 +47,7 @@ _OVERSIZE_DRAIN_LIMIT = 16 * 1024 * 1024
 
 # These endpoints require separate authentication before project routing.
 ADMIN_ROUTES = {
+    ("POST", "/api/credentials"): "_admin_access",
     ("GET", "/api/admin/access"): "_admin_access",
     ("POST", "/api/admin/access"): "_admin_access",
     ("POST", "/api/admin/projects"): "_admin_register_project",
@@ -94,28 +95,16 @@ def _extract_presented(headers: Mapping[str, str]) -> str:
     return provided.strip()
 
 
-def check_bearer(headers: Mapping[str, str],
-                 tokens_db: str | None = None) -> bool:
-    """True when the Bearer token verifies — machine token or TK_API_TOKEN.
-
-    Machine tokens (machine_tokens table, 1.4.1) are tried first: the
-    presented ``tk_<prefix>.<secret>`` is prefix-looked-up, hash-compared,
-    and expiry/revoked-checked via tidetable.tokens. Anything else falls
-    back to the single shared TK_API_TOKEN constant-time compare.
-    """
+def check_bearer(headers: Mapping[str, str], tokens_db: str | None = None,
+                 registry: str = DEFAULT_REGISTRY) -> bool:
+    """Only explicit legacy mode allows the shared bearer on ordinary routes."""
     presented = _extract_presented(headers)
-    if presented and tokens_db:
-        try:
-            if tokens_store.verify_token(tokens_db, presented) is not None:
-                return True
-        except (OSError, ValueError):
-            pass
+    if presented and tokens_db and tokens_store.resolve(
+            tokens_db, presented, access.database(registry)) is not None:
+        return True
     expected = os.environ.get("TK_API_TOKEN", "")
-    if not expected:
-        return False
-    if not presented:
-        return False
-    return _same_secret(presented, expected)
+    return bool(not tokens_store.multi_user() and expected and presented
+                and _same_secret(presented, expected))
 
 
 def _same_secret(presented: str, expected: str) -> bool:
@@ -134,91 +123,54 @@ def _resolve_tokens_db(registry: str,
     return tokens_db_for_registry(registry, tokens_db)
 
 
+def _credential(headers: Mapping[str, str], registry: str,
+                tokens_db: str | None) -> tokens_store.Credential | None:
+    return tokens_store.resolve(_resolve_tokens_db(registry, tokens_db),
+                                _extract_presented(headers), access.database(registry))
+
+
 def bearer_auth(headers: Mapping[str, str], slug: str | None = None,
                 scope: str | None = None, registry: str = DEFAULT_REGISTRY,
                 tokens_db: str | None = None) -> tuple[bool, bool]:
-    """Auth with slug/scope gate. Returns (ok, forbidden).
-
-    ``ok`` False + ``forbidden`` False means 401 (no valid credential);
-    ``forbidden`` True means 403 (a valid machine token bound to other
-    slugs/scopes). TK_API_TOKEN fallback has full access and never 403s.
-    Scope convention: GET routes need ``"read"``, POST routes need
-    ``"write"``; ``"*"`` passes either.
-    """
-    presented = _extract_presented(headers)
-    if presented:
-        db = _resolve_tokens_db(registry, tokens_db)
-        verified = None
-        try:
-            verified = tokens_store.verify_token(db, presented)
-        except (OSError, ValueError):
-            verified = None
-        if verified is not None:
-            slugs, scopes = verified
-            if slug is not None and slug not in slugs:
-                return False, True
-            if scope is not None and scope not in scopes and "*" not in scopes:
-                return False, True
-            return True, False
-    if check_bearer(headers):
-        # No db arg: machine lookup already failed above, so this is the
-        # TK_API_TOKEN fallback only.
-        return True, False
-    return False, False
+    """Return (authorized, forbidden) to distinguish a missing identity from a missing grant."""
+    credential = _credential(headers, registry, tokens_db)
+    if credential is None:
+        return check_bearer(headers), False
+    ok = credential.permits(slug, scope)
+    return ok, not ok
 
 
 def allowed_slugs(headers: Mapping[str, str], registry: str = DEFAULT_REGISTRY,
                   tokens_db: str | None = None) -> list[str] | None:
-    """Slugs a presented machine token may see, or None for full access.
-
-    The shared TK_API_TOKEN and any unverified token (the caller already passed
-    auth) see everything. A scoped machine token sees exactly its slugs; that is
-    what keeps ``GET /api/projects`` from naming a project it cannot open.
-    """
-    presented = _extract_presented(headers)
-    if not presented:
-        return None
-    try:
-        verified = tokens_store.verify_token(
-            _resolve_tokens_db(registry, tokens_db), presented)
-    except (OSError, ValueError):
-        return None
-    if verified is None:
-        return None
-    slugs, _ = verified
-    return list(slugs)
+    """Only the authenticated legacy shared token gets unrestricted discovery."""
+    token = _credential(headers, registry, tokens_db)
+    if token is None:
+        return None if check_bearer(headers) else []
+    return token.slugs if token.permits(None, "read") else []
 
 
 def stream_scope(headers: Mapping[str, str], wanted: list[str] | None,
                  registry: str = DEFAULT_REGISTRY,
                  tokens_db: str | None = None) -> tuple[list[str] | None, bool]:
-    """Which slugs ``GET /api/stream`` may serve this caller. Returns (slugs, forbidden).
-
-    The stream route has no slug in its path, so the per-route gate in
-    ``bearer_auth`` cannot bind it to a project: without this a token minted for
-    one project read every project's events. A machine token needs the ``read``
-    scope, gets only its own slugs when it names none, and is refused (403) when
-    it names one it does not hold. The shared TK_API_TOKEN keeps ``wanted`` as
-    asked; ``None`` means every registry slug.
-    """
-    presented = _extract_presented(headers)
-    verified = None
-    if presented:
-        try:
-            verified = tokens_store.verify_token(
-                _resolve_tokens_db(registry, tokens_db), presented)
-        except (OSError, ValueError):
-            verified = None
-    if verified is None:
+    """Limit both replay and live events to currently readable projects."""
+    visible = allowed_slugs(headers, registry, tokens_db)
+    if visible is None:
         return wanted, False
-    slugs, scopes = verified
-    if "read" not in scopes and "*" not in scopes:
+    if not visible or (wanted and not set(wanted).issubset(visible)):
         return None, True
-    if wanted is None:
-        return list(slugs), False
-    if any(s not in slugs for s in wanted):
-        return None, True
-    return wanted, False
+    return wanted or visible, False
+
+
+def _bound_write_allowed(token: tokens_store.Credential, slug: str, route: str, body: dict) -> bool:
+    roles = token.roles.get(slug, [])
+    verb = route.rsplit("/", 1)[-1]
+    if _body_truthy(body.get("force")) and "Maintainer" not in roles:
+        return False
+    if verb in ("start", "done", "look-defer", "reset", "heartbeat"):
+        return access.can_write(roles)
+    if verb == "look-clear":
+        return bool({"Developer", "Maintainer"}.intersection(roles))
+    return verb in ("add", "add-phase", "edit", "status") and "Maintainer" in roles
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1299,6 +1251,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1346,6 +1299,12 @@ class _Handler(BaseHTTPRequestHandler):
                         return
                     if not set(slugs or ()).issubset(current):
                         return
+                if identity is None:
+                    _, denied = stream_scope(self.headers, slugs, registry,
+                                             getattr(self.server, "tokens_db", None))
+                    if denied:
+                        self.close_connection = True
+                        return
                 for event, event_id in events:
                     self.wfile.write(format_sse(event, event_id).encode("utf-8"))
                 if time.monotonic() >= next_beat:
@@ -1363,6 +1322,11 @@ class _Handler(BaseHTTPRequestHandler):
         more machine tokens, so a leaked project token cannot widen itself.
         """
         from tidetable import mint as mint_cli
+
+        if tokens_store.multi_user():
+            self.close_connection = True
+            self._send_json(403, {"error": "Use dashboard Credentials in multi-user mode"})
+            return
 
         expected = os.environ.get("TK_API_TOKEN", "")
         presented = _extract_presented(self.headers)  # type: ignore[arg-type]
@@ -1508,6 +1472,12 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             self._send_json(400, {"error": "Invalid JSON"})
             return
+        if urlsplit(self.path).path == "/api/credentials":
+            from tidetable import mint
+            db = _resolve_tokens_db(registry, getattr(self.server, "tokens_db", None))
+            self._send_json(200, mint.manage(registry, db, identity.principal, data,
+                                             proof.partition(".")[2]))
+            return
         access.change(path, identity.principal, data, projects, proof.partition(".")[2])
         self._send_json(200, {"ok": True})
 
@@ -1523,7 +1493,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not check_bearer(self.headers,  # type: ignore[arg-type]
                                 _resolve_tokens_db(
                                     getattr(self.server, "registry", DEFAULT_REGISTRY),
-                                    getattr(self.server, "tokens_db", None))):
+                                    getattr(self.server, "tokens_db", None)),
+                                getattr(self.server, "registry", DEFAULT_REGISTRY)):
                 self.send_response(401)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -1532,6 +1503,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "not found"})
             return
         identity = None
+        credential = None
         proof = self.headers.get("X-TideTable-Proof")
         if proof is not None:
             identity = verify_dashboard(proof, self.path)
@@ -1546,12 +1518,13 @@ class _Handler(BaseHTTPRequestHandler):
             ok = not forbidden
         else:
             required_scope = "read" if self.command == "GET" else "write"
-            ok, forbidden = bearer_auth(
-                self.headers,  # type: ignore[arg-type]
-                slug=slug, scope=required_scope if slug is not None else None,
-                registry=getattr(self.server, "registry", DEFAULT_REGISTRY),
-                tokens_db=getattr(self.server, "tokens_db", None),
-            )
+            registry = getattr(self.server, "registry", DEFAULT_REGISTRY)
+            credential = _credential(self.headers, registry, getattr(self.server, "tokens_db", None))
+            if credential is None:
+                ok, forbidden = check_bearer(self.headers), False
+            else:
+                ok = credential.permits(slug, required_scope)
+                forbidden = not ok
         if not ok:
             # Drain the request body first: closing with it unread makes the kernel reset the
             # connection, and a POST client then sees ECONNRESET instead of the 401/403.
@@ -1581,12 +1554,15 @@ class _Handler(BaseHTTPRequestHandler):
             query = dict(parse_qsl(urlsplit(self.path).query, keep_blank_values=True))
             registry = getattr(self.server, "registry", DEFAULT_REGISTRY)
             sessions_db = getattr(self.server, "sessions_db", None)
+            if credential and credential.principal and route == "/api/{slug}/next":
+                query["owner"] = f"{credential.principal}/{query.get('owner') or 'default'}"
             try:
                 visible = None
                 if route == "/api/projects":
-                    visible = list(identity.projects) if identity else allowed_slugs(
-                        self.headers,  # type: ignore[arg-type]
-                        registry, getattr(self.server, "tokens_db", None))
+                    if identity:
+                        visible = list(identity.projects)
+                    elif credential:
+                        visible = credential.slugs
                 status, payload = handle_get(
                     route, slug, query, registry, sessions_db, visible)
             except FileNotFoundError as e:
@@ -1616,6 +1592,16 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 self._send_json(400, {"error": "JSON body must be an object"})
                 return
+            if credential and credential.principal:
+                if not slug or not _bound_write_allowed(credential, slug, route, body):
+                    self._send_json(403, {"error": "Missing project permission"})
+                    return
+                # Namespace client worker labels so two accounts cannot share a claim
+                # by choosing the same owner. Worker authentication follows in 6.0.6.
+                worker = body.get("owner") or body.get("agent_id") or "default"
+                body["owner"] = f"{credential.principal}/{worker}"
+                body["agent_id"] = body["owner"]
+                body["actor"] = credential.principal
             try:
                 status, payload = handle_post(route, slug, body, registry, sessions_db)
             except FileNotFoundError as e:

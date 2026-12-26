@@ -2,8 +2,8 @@
 
 The dashboard supports Authentik and Tidepool sign-in, project reads, invitations,
 team membership and role administration. Viewer, Developer and Maintainer all
-grant dashboard reads today. Write permissions and verified claim ownership
-remain planned. Existing machine credentials still use the legacy hub policy.
+grant dashboard reads. CLI credentials can also grant writes subject to the
+current role. Full route enforcement and worker verification remain in Phase 6.
 
 ## Run the dashboard
 
@@ -78,6 +78,58 @@ dashboard does not end an upstream Authentik SSO session.
 For local tests use Node 24.22.1 or newer in `web/`. Run `npm ci`, `npm test`,
 `npm run build` and `npx svelte-check`. Set `TEST_DASHBOARD_BUILD=1` and
 rerun `npm test` to exercise the built HTTP server. Both modes simulate Authentik and the Tidepool operator API.
+
+## Personal and service credentials
+
+Open **Credentials** from a signed-in dashboard session. Select one or more
+projects and an expiry of 1–365 days. New credentials default to read access
+for 90 days. **Allow writes** requires a write-capable role on every selected
+project. Copy the token immediately to the client’s secret store and supply it
+to the CLI as `TIDETABLE_TOKEN`. Use the core HTTPS address as
+`TIDETABLE_SERVER`. Keep tokens out of commands, logs and source control.
+
+Admins can select **Grant agent access** to assign an Agent role to a named
+service in one project. Reuse that name for the same service across projects.
+Select the service under **Issue for**. A service identity is separate from
+the administrator who created it. Remove individual grants under **Access**.
+Revoke old credentials before reassigning a service name or restoring grants.
+
+People manage their own tokens. Admins may revoke any credential and rotate
+agent credentials. They cannot issue or rotate another person’s tokens.
+Rotation replaces the old secret immediately and keeps its principal, projects
+and scopes. The new expiry runs from rotation. Issue a separate credential
+first if clients need a cutover window. The database stores only hashes and
+public identifiers. Use the public prefix to identify a token in the inventory
+and audit log. Back up `tokens.db` and `access.sqlite` together with the hub stopped.
+
+Every request checks expiry, revocation and current direct and team grants.
+A token never adds privileges to a role. Removing a grant stops access to that
+project, including a running event stream. Restoring a role may restore an
+unexpired token’s access. Revoke it for permanent removal. Dashboard credential
+management requires a signed session, including for users with CLI write scope.
+
+## Replace legacy tokens
+
+1. Leave `TK_MULTI_USER=0` while migrating. Complete dashboard setup and
+   assign project roles. The first credential management request upgrades
+   the token database in place. Existing unbound rows appear as legacy tokens
+   to administrators. No identity is inferred from a project or an owner label.
+2. Issue a separate bound token for each person or agent. Finish outstanding
+   legacy claims or let their leases lapse before switching workers. Bound
+   claims include the verified principal before the client’s worker label.
+   Keep `TIDETABLE_OWNER` stable for each worker across CLI invocations.
+3. Replace each client’s `TIDETABLE_TOKEN`, restart long-running clients and
+   verify `tidetable --server https://hub.example ready myproject` against
+   the intended project. Revoke retired credentials by prefix.
+4. Set `TK_MULTI_USER=1` in the core environment and recreate the core
+   (`docker compose up -d --force-recreate core`). Shared and unbound tokens
+   now fail project requests, discovery and streams. Legacy token minting
+   is refused. The separate project registration endpoint still uses the
+   administrative `TK_API_TOKEN`. Keep it private.
+5. If an unmigrated client must be restored, switching back to `0` and
+   recreating the core reopens shared and unrevoked legacy access globally.
+   Bound credentials continue to honor role limits in both modes. Avoid
+   downgrading to a binary that ignores principal bindings.
 
 ## Planned access controls
 

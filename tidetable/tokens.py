@@ -1,13 +1,13 @@
-"""tidetable.tokens — per-project machine tokens for the VPS hub core API.
+"""tidetable.tokens — personal and service credentials for the hub.
 
 Mint/verify behind task 1.4.1. Stdlib + sqlite3 only. Secrets are never
 stored: ``mint_token`` returns the presented token once, persists only its
 SHA-256 hash, and ``verify_token`` re-hashes the presented secret with a
 constant-time compare.
 
-Schema mirrors the ``machine_tokens`` table in
+The legacy columns mirror the ``machine_tokens`` table in
 deploy/migrations/001_init.sql (Postgres projection); this sqlite file is
-the core's local copy. ``slugs``/``scopes`` are JSON arrays in sqlite,
+the authoritative store for principal bindings. ``slugs``/``scopes`` are JSON arrays in sqlite,
 TEXT[] in Postgres.
 
 Token format: ``tk_<prefix>.<secret>`` where ``prefix`` is 8 hex chars
@@ -24,6 +24,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -97,6 +98,10 @@ def init_db(path: str | Path) -> str:
         conn = sqlite3.connect(str(target), timeout=10)
         try:
             conn.executescript(_SCHEMA)
+            # Old databases stay readable. Each legacy row starts unbound.
+            conn.execute("BEGIN IMMEDIATE")
+            if "principal" not in {row[1] for row in conn.execute("PRAGMA table_info(machine_tokens)")}:
+                conn.execute("ALTER TABLE machine_tokens ADD COLUMN principal TEXT")
             conn.commit()
         finally:
             conn.close()
@@ -125,50 +130,64 @@ def mint_token(
         raise ValueError("a machine token names its projects; '*' works as a scope only")
     if not clean_scopes:
         raise ValueError("scopes is required (e.g. ['read'] or ['read', 'write'])")
+    init_db(db_path)
+    with _LOCK:
+        conn = sqlite3.connect(str(db_path), timeout=10)
+        try:
+            with conn:
+                return issue(conn, clean_slugs, clean_scopes, expires_days, None)
+        finally:
+            conn.close()
+
+
+def issue(conn: sqlite3.Connection, slugs: list[str], scopes: list[str],
+          days: float | None, principal: str | None) -> tuple[str, str, str]:
+    """Insert inside the caller's transaction so rotation cannot leave two valid secrets."""
     prefix = secrets.token_hex(4)
     secret = secrets.token_hex(24)
     presented = f"tk_{prefix}.{secret}"
     stored = _hash_secret(secret)
     token_id = secrets.token_hex(8)
     expires_at: str | None = None
-    if expires_days is not None:
+    if days is not None:
         expires_at = datetime.fromtimestamp(
-            time.time() + float(expires_days) * 86400, tz=timezone.utc
+            time.time() + float(days) * 86400, tz=timezone.utc
         ).strftime("%Y-%m-%dT%H:%M:%SZ")
-    init_db(db_path)
-    with _LOCK:
-        conn = sqlite3.connect(str(db_path), timeout=10)
-        try:
-            conn.execute("PRAGMA busy_timeout = 10000")
-            conn.execute(
-                "INSERT INTO machine_tokens"
-                " (id, prefix, hash, slugs, scopes, expires_at, revoked, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
-                (
-                    token_id,
-                    prefix,
-                    stored,
-                    json.dumps(clean_slugs),
-                    json.dumps(clean_scopes),
-                    expires_at,
-                    utc_now(),
-                ),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+    conn.execute(
+        "INSERT INTO machine_tokens"
+        " (id, prefix, hash, slugs, scopes, expires_at, revoked, created_at, principal)"
+        " VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
+        (token_id, prefix, stored, json.dumps(slugs), json.dumps(scopes),
+         expires_at, utc_now(), principal),
+    )
     return prefix, presented, stored
 
 
-def verify_token(
-    db_path: str | Path, presented: str
-) -> tuple[list[str], list[str]] | None:
-    """Check a presented token. Returns (slugs, scopes) or None.
+@dataclass(frozen=True)
+class Credential:
+    principal: str | None
+    slugs: list[str]
+    scopes: list[str]
+    roles: dict[str, list[str]] = field(default_factory=dict)
 
-    Refuses unknown prefixes, hash mismatches (constant-time), revoked rows,
-    and expired rows. A missing db file verifies nothing (None) rather than
-    raising, so a core without minted tokens still serves TK_API_TOKEN.
-    """
+    def permits(self, slug: str | None, scope: str | None) -> bool:
+        if scope and scope not in self.scopes and "*" not in self.scopes:
+            return False
+        if slug is not None and slug not in self.slugs:
+            return False
+        if self.principal and scope == "write":
+            from tidetable.access import can_write
+            return slug is not None and can_write(self.roles.get(slug, []))
+        return True
+
+
+def multi_user() -> bool:
+    # An invalid nonempty value must not silently restore the shared bearer.
+    return os.environ.get("TK_MULTI_USER", "").strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def identify(db_path: str | Path, presented: str) -> Credential | None:
+    """Authenticate a secret. The hub intersects its grants with live memberships."""
     split = _split_presented(presented or "")
     if split is None:
         return None
@@ -178,55 +197,68 @@ def verify_token(
         return None
     conn = sqlite3.connect(str(target), timeout=10)
     try:
+        conn.row_factory = sqlite3.Row
         row = conn.execute(
-            "SELECT hash, slugs, scopes, expires_at, revoked"
-            " FROM machine_tokens WHERE prefix = ?",
+            "SELECT * FROM machine_tokens WHERE prefix = ?",
             (prefix,),
         ).fetchone()
     finally:
         conn.close()
     if row is None:
         return None
-    stored_hash, slugs_raw, scopes_raw, expires_at, revoked = row
-    if revoked:
+    principal = row["principal"] if "principal" in row.keys() else None
+    if row["revoked"] or (multi_user() and not principal):
         return None
-    if not hmac.compare_digest(str(stored_hash), _hash_secret(secret)):
+    if not hmac.compare_digest(str(row["hash"]), _hash_secret(secret)):
         return None
-    exp = _parse_ts(expires_at)
-    if exp is not None and time.time() > exp:
-        return None
+    if row["expires_at"] is not None:
+        exp = _parse_ts(row["expires_at"])
+        if exp is None or time.time() >= exp:
+            return None
     try:
-        slugs = list(json.loads(slugs_raw or "[]"))
-    except (json.JSONDecodeError, TypeError):
-        slugs = []
+        slugs, scopes = json.loads(row["slugs"]), json.loads(row["scopes"])
+    except (ValueError, TypeError):
+        return None
+    if not all(isinstance(items, list) and all(isinstance(i, str) for i in items)
+               for items in (slugs, scopes)):
+        return None
+    return Credential(principal, slugs, scopes)
+
+
+def verify_token(db_path: str | Path, presented: str) -> tuple[list[str], list[str]] | None:
+    """Return stored restrictions for a valid secret. Authorization also requires live roles."""
+    token = identify(db_path, presented)
+    return (token.slugs, token.scopes) if token else None
+
+
+def resolve(db_path: str | Path, presented: str, access_db: Path | None) -> Credential | None:
+    """Resolve live grants on every use, even during migration to strict mode."""
+    token = identify(db_path, presented)
+    if token is None or not token.principal:
+        return token
+    if access_db is None:
+        return None
+    from tidetable import access
+
     try:
-        scopes = list(json.loads(scopes_raw or "[]"))
-    except (json.JSONDecodeError, TypeError):
-        scopes = []
-    return [str(s) for s in slugs], [str(s) for s in scopes]
+        roles = access.roles(access_db, token.principal)
+    except access.AccessError:
+        return None
+    allowed = {s: roles[s] for s in token.slugs if s in roles}
+    return Credential(token.principal, list(allowed), token.scopes, allowed)
 
 
-def authorize(
-    db_path: str | Path,
-    presented: str,
-    slug: str | None = None,
-    scope: str | None = None,
-) -> tuple[list[str], list[str]] | None:
-    """Verify plus slug/scope gate. Returns (slugs, scopes) or None.
-
-    A token with an empty slugs list authorizes no project; pass ``slug``
-    to require membership. Pass ``scope`` to require membership, with
-    ``"*"`` acting as a wildcard for any scope.
-    """
-    result = verify_token(db_path, presented)
-    if result is None:
+def authorize(db_path: str | Path, presented: str, slug: str | None = None,
+              scope: str | None = None, *,
+              access_db: Path | None = None) -> tuple[list[str], list[str]] | None:
+    """Check one operation. Without a project only report common read access for bound tokens."""
+    token = resolve(db_path, presented, access_db)
+    if not token or not token.permits(slug, scope):
         return None
-    slugs, scopes = result
-    if slug is not None and slug not in slugs:
-        return None
-    if scope is not None and scope not in scopes and "*" not in scopes:
-        return None
-    return slugs, scopes
+    if token.principal:
+        scopes = [s for s in ("read", "write") if token.permits(slug, s)]
+        return token.slugs, scopes
+    return token.slugs, token.scopes
 
 
 def revoke_token(db_path: str | Path, prefix: str) -> bool:
@@ -258,7 +290,7 @@ def revoke_token(db_path: str | Path, prefix: str) -> bool:
 
 
 def list_tokens(db_path: str | Path) -> list[dict]:
-    """Metadata for every minted token (hashes included, secrets never stored)."""
+    """Public metadata for every minted token. Never return hashes or secrets."""
     target = Path(db_path)
     if not target.is_file():
         return []

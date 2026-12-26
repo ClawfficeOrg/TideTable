@@ -14,6 +14,7 @@ ROLES = ("Viewer", "Developer", "Maintainer")
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS teams (id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS members (
     team TEXT REFERENCES teams(id) ON DELETE CASCADE, user TEXT REFERENCES users(id),
@@ -91,16 +92,27 @@ def _active(db: sqlite3.Connection, uid: str) -> sqlite3.Row | None:
 def roles(path: Path, uid: str) -> dict[str, list[str]]:
     with closing(_connect(path)) as db:
         db.execute("BEGIN")
-        user = _active(db, uid)
-        if not user or user["status"] != "active":
-            return {}
-        result: dict[str, list[str]] = {}
-        for project, role in db.execute("""
-                SELECT DISTINCT project,role FROM grants
-                WHERE target=? OR target IN (SELECT team FROM members WHERE user=?)
-                ORDER BY project,role""", (uid, uid)):
-            result.setdefault(project, []).append(role)
-        return result
+        return current_roles(db, uid)
+
+
+def can_write(roles: list[str]) -> bool:
+    return bool({"Developer", "Maintainer", "Agent"}.intersection(roles))
+
+
+def current_roles(db: sqlite3.Connection, uid: str) -> dict[str, list[str]]:
+    if uid.startswith("agent:"):
+        return {r[0]: ["Agent"] for r in db.execute(
+            "SELECT project FROM grants WHERE target=? AND role='Agent'", (uid,))}
+    user = _active(db, uid)
+    if not user or user["status"] != "active":
+        return {}
+    result: dict[str, list[str]] = {}
+    for project, role in db.execute("""
+            SELECT DISTINCT project,role FROM grants
+            WHERE target=? OR target IN (SELECT team FROM members WHERE user=?)
+            ORDER BY project,role""", (uid, uid)):
+        result.setdefault(project, []).append(role)
+    return result
 
 
 def _bootstrap(db: sqlite3.Connection, actor: str) -> bool:

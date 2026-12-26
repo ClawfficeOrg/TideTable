@@ -61,10 +61,11 @@ export async function createDashboard(env) {
     const path = url.pathname;
     if (url.origin !== origin) return new Response(null, { status: 403 });
     const headers = new Headers({ cookie: request.headers.get('cookie') || '' });
-    const adminPost = request.method === 'POST' && path === '/api/admin/access';
+    const signedPost = request.method === 'POST' &&
+      (path === '/api/admin/access' || path === '/api/credentials');
     if (request.method === 'POST' && request.headers.get('origin') !== origin)
       return new Response(null, { status: 403 });
-    if (request.method === 'POST' && !adminPost) {
+    if (request.method === 'POST' && !signedPost) {
       const tide = path === '/login/tidepool' && pool;
       const login = path === '/login' && oidc;
       if (!login && !tide && path !== '/logout') return new Response(null, { status: 405 });
@@ -96,7 +97,7 @@ export async function createDashboard(env) {
       const location = login ? (await response.json()).url : '/login';
       return redirect(location, response.headers);
     }
-    if (!adminPost && request.method !== 'GET') return new Response(null, { status: 405 });
+    if (!signedPost && request.method !== 'GET') return new Response(null, { status: 405 });
     if (oidc && path === '/api/auth/callback/authentik') {
       const response = await auth.handler(new Request(origin + path + url.search, { headers }));
       return redirect(response.headers.get('location') || '/login?error=1', response.headers);
@@ -119,11 +120,11 @@ export async function createDashboard(env) {
     }
     let response;
     if (proxy) {
-      if (path !== '/api/admin/access' && !/^\/api\/(projects|stream|[\w.-]+\/(list|sessions|ready|history))$/.test(path))
+      if (!signedPost && path !== '/api/admin/access' && !/^\/api\/(projects|stream|[\w.-]+\/(list|sessions|ready|history))$/.test(path))
         return new Response(null, { status: 404 });
       const target = path + url.search;
       let body;
-      if (adminPost) {
+      if (signedPost) {
         if (request.headers.get('content-type') !== 'application/json')
           return new Response(null, { status: 415 });
         body = await request.text();
@@ -132,10 +133,10 @@ export async function createDashboard(env) {
       const exp = Math.floor(Math.min(Date.now() + 30000, Date.parse(data.session.expiresAt)) / 1000);
       const payload = Buffer.from(JSON.stringify({
         iss: source, sub: principalId(identity), aud: 'tidetable-hub', exp,
-        ...(adminPost ? { nonce: randomUUID() } : {})
+        ...(signedPost ? { nonce: randomUUID() } : {})
       })).toString('base64url');
       const message = [request.method, target, payload];
-      if (adminPost) message.push(createHash('sha256').update(body).digest('hex'));
+      if (signedPost) message.push(createHash('sha256').update(body).digest('hex'));
       const mac = createHmac('sha256', key).update(message.join('\n')).digest('hex');
       const upstream = new Headers({ 'X-TideTable-Proof': payload + '.' + mac });
       const cursor = request.headers.get('last-event-id');

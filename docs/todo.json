@@ -1142,7 +1142,7 @@
         {
           "id": "6.0.4",
           "title": "Bind personal and machine credentials to verified identities",
-          "status": "pending",
+          "status": "done",
           "goal": "Issue individually revocable credentials for CLI users and service agents. Limit each credential to the intersection of current role grants, permitted projects and token scopes. Provide a migration path for legacy tokens.",
           "touches": [
             "tidetable/tokens.py",
@@ -1160,7 +1160,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:03Z",
-          "updated_at": "2026-12-18T15:50:03Z"
+          "updated_at": "2026-12-26T01:42:39Z",
+          "started_at": "2026-12-26T01:33:13Z",
+          "changelog": "Added personal and agent credentials with transactional rotation and revocation, live role checks and opt-in strict migration. Verified CLI continuity across token rotation.",
+          "completed_at": "2026-12-26T01:42:39Z"
         },
         {
           "id": "6.0.5",
