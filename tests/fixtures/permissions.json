@@ -1,0 +1,58 @@
+{
+  "default": "deny",
+  "grants": {
+    "admin": ["Admin"],
+    "read": ["Maintainer", "Developer", "Viewer", "Agent"],
+    "work": ["Maintainer", "Developer", "Agent"],
+    "personal": ["Maintainer", "Developer", "Viewer"],
+    "review": ["Maintainer", "Developer"],
+    "manage": ["Maintainer"]
+  },
+  "routes": {
+    "GET /api/projects": "read",
+    "GET /api/stream": "read",
+    "GET /api/{slug}/ready": "read",
+    "GET /api/{slug}/next": "read",
+    "GET /api/{slug}/list": "read",
+    "GET /api/{slug}/deps": "read",
+    "GET /api/{slug}/history": "read",
+    "GET /api/{slug}/look-queue": "read",
+    "GET /api/{slug}/validate": "read",
+    "GET /api/{slug}/parallel": "read",
+    "GET /api/{slug}/sessions": "read",
+    "GET /api/{slug}/sidebar": "read",
+    "GET /api/{slug}/base": "read",
+    "GET /api/{slug}/conflicts": "read",
+    "POST /api/{slug}/start": "work",
+    "POST /api/{slug}/done": "work",
+    "POST /api/{slug}/reset": "work",
+    "POST /api/{slug}/look-defer": "work",
+    "POST /api/{slug}/heartbeat": "work",
+    "POST /api/{slug}/look-clear": "review",
+    "POST /api/{slug}/status": "manage",
+    "POST /api/{slug}/add": "manage",
+    "POST /api/{slug}/add-phase": "manage",
+    "POST /api/{slug}/edit": "manage",
+    "GET /api/admin/access": "admin",
+    "POST /api/admin/access": "admin",
+    "POST /api/admin/projects": "admin",
+    "POST /api/admin/tokens": "admin"
+  },
+  "actions": {
+    "users.manage": "admin",
+    "teams.manage": "admin",
+    "admins.manage": "admin",
+    "members.manage": "admin",
+    "credentials.revokeAny": "admin",
+    "credentials.self": "personal",
+    "claim.recover": "manage",
+    "force": "manage"
+  },
+  "forceRoutes": ["start", "done", "reset", "status", "look-defer"],
+  "examples": [
+    {"actor": "sam", "projects": {"alpha": "Developer", "beta": "Viewer"}, "visible": ["alpha", "beta"], "start": ["alpha"]},
+    {"actor": "builder", "projects": {"alpha": "Agent"}, "visible": ["alpha"], "start": ["alpha"]},
+    {"actor": "lee", "projects": {}, "visible": [], "start": []},
+    {"actor": "ops", "global": "Admin", "projects": {}, "visible": [], "start": []}
+  ]
+}

@@ -21,7 +21,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
-from tidetable import cli
+from tidetable import access, cli
+from tidetable.auth import DashboardIdentity, verify_dashboard
 from tidetable import sessions as sessions_store
 from tidetable import tokens as tokens_store
 from tidetable import jsonio
@@ -43,6 +44,14 @@ _UNAUTH_DRAIN_LIMIT = 64 * 1024
 _MAX_BODY = 1024 * 1024
 #: How much of an oversized body is read and thrown away so its sender sees the 413.
 _OVERSIZE_DRAIN_LIMIT = 16 * 1024 * 1024
+
+# These endpoints require separate authentication before project routing.
+ADMIN_ROUTES = {
+    ("GET", "/api/admin/access"): "_admin_access",
+    ("POST", "/api/admin/access"): "_admin_access",
+    ("POST", "/api/admin/projects"): "_admin_register_project",
+    ("POST", "/api/admin/tokens"): "_admin_mint_token",
+}
 
 ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/projects"): "cmd_list",
@@ -1293,7 +1302,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _serve_stream(self, query: dict[str, str], registry: str) -> None:
+    def _serve_stream(self, query: dict[str, str], registry: str,
+                      identity: DashboardIdentity | None = None) -> None:
         """Emit ``GET /api/stream`` as Server-Sent Events.
 
         Replay first (events.jsonl tail filtered by ``since``/``Last-Event-ID``),
@@ -1302,9 +1312,14 @@ class _Handler(BaseHTTPRequestHandler):
         ``SSE_HEARTBEAT_INTERVAL`` seconds. Stdlib only; ends on disconnect.
         """
         slugs, cursor = parse_stream_params(query, self.headers)  # type: ignore[arg-type]
-        slugs, forbidden = stream_scope(
-            self.headers,  # type: ignore[arg-type]
-            slugs, registry, getattr(self.server, "tokens_db", None))
+        if identity is not None:
+            if slugs is None:
+                slugs = list(identity.projects)
+            forbidden = not slugs or not set(slugs).issubset(identity.projects)
+        else:
+            slugs, forbidden = stream_scope(
+                self.headers,  # type: ignore[arg-type]
+                slugs, registry, getattr(self.server, "tokens_db", None))
         if forbidden:
             self._send_json(403, {"error": "forbidden for this project/scope"})
             return
@@ -1314,13 +1329,23 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
+        if identity is not None:
+            # Reconnect through the proxy to recheck the browser session.
+            self.close_connection = True
+        self.send_header("Connection", "close" if identity else "keep-alive")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         try:
             next_beat = time.monotonic() + SSE_HEARTBEAT_INTERVAL
-            while True:
+            while identity is None or time.time() < identity.expires:
                 events, cursor = stream_events_since(slugs, cursor, registry)
+                if identity is not None and events:
+                    try:
+                        current = access.roles(access.database(registry), identity.principal)
+                    except access.AccessError:
+                        return
+                    if not set(slugs or ()).issubset(current):
+                        return
                 for event, event_id in events:
                     self.wfile.write(format_sse(event, event_id).encode("utf-8"))
                 if time.monotonic() >= next_beat:
@@ -1429,6 +1454,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._route()
         except ConnectionError:
             self.close_connection = True          # the client went away
+        except access.AccessError as e:
+            self._send_json(e.status, {"error": str(e)})
         except LockTimeout as e:
             self._fail(503, "another process is writing this file; nothing was saved, try again", e)
         except WriteFailed as e:
@@ -1453,13 +1480,42 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def _admin_access(self) -> None:
+        body = None
+        if self.command == "POST":
+            self.close_connection = True
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if not 0 < length <= 8192 or "Transfer-Encoding" in self.headers:
+                self._send_json(400, {"error": "Invalid request size"})
+                return
+            body = self.rfile.read(length)
+        proof = self.headers.get("X-TideTable-Proof", "")
+        identity = verify_dashboard(proof, self.path, body)
+        if identity is None or "Authorization" in self.headers:
+            self._send_json(401, {"error": "Signed dashboard request required"})
+            return
+        registry = getattr(self.server, "registry", DEFAULT_REGISTRY)
+        path = access.database(registry)
+        projects = resolve_stream_slugs(None, registry)
+        if body is None:
+            self._send_json(200, access.overview(path, identity.principal, projects))
+            return
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            self._send_json(400, {"error": "Invalid JSON"})
+            return
+        access.change(path, identity.principal, data, projects, proof.partition(".")[2])
+        self._send_json(200, {"ok": True})
+
     def _route(self) -> None:
         raw_path = urlsplit(self.path).path
-        if self.command == "POST" and raw_path == "/api/admin/projects":
-            self._admin_register_project()
-            return
-        if self.command == "POST" and raw_path == "/api/admin/tokens":
-            self._admin_mint_token()
+        admin_handler = ADMIN_ROUTES.get((self.command, raw_path))
+        if admin_handler:
+            getattr(self, admin_handler)()
             return
         route, slug = match_route(self.command, raw_path)
         if route is None:
@@ -1475,13 +1531,27 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._send_json(404, {"error": "not found"})
             return
-        required_scope = "read" if self.command == "GET" else "write"
-        ok, forbidden = bearer_auth(
-            self.headers,  # type: ignore[arg-type]
-            slug=slug, scope=required_scope if slug is not None else None,
-            registry=getattr(self.server, "registry", DEFAULT_REGISTRY),
-            tokens_db=getattr(self.server, "tokens_db", None),
-        )
+        identity = None
+        proof = self.headers.get("X-TideTable-Proof")
+        if proof is not None:
+            identity = verify_dashboard(proof, self.path)
+            if self.command != "GET" or identity is None or "Authorization" in self.headers:
+                self.close_connection = True
+                self._send_json(401, {"error": "invalid dashboard request"})
+                return
+            registry = getattr(self.server, "registry", DEFAULT_REGISTRY)
+            projects = access.roles(access.database(registry), identity.principal)
+            identity = DashboardIdentity(identity.principal, identity.expires, tuple(projects))
+            forbidden = slug is not None and slug not in identity.projects
+            ok = not forbidden
+        else:
+            required_scope = "read" if self.command == "GET" else "write"
+            ok, forbidden = bearer_auth(
+                self.headers,  # type: ignore[arg-type]
+                slug=slug, scope=required_scope if slug is not None else None,
+                registry=getattr(self.server, "registry", DEFAULT_REGISTRY),
+                tokens_db=getattr(self.server, "tokens_db", None),
+            )
         if not ok:
             # Drain the request body first: closing with it unread makes the kernel reset the
             # connection, and a POST client then sees ECONNRESET instead of the 401/403.
@@ -1505,18 +1575,18 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == "GET" and route == "/api/stream":
             query = dict(parse_qsl(urlsplit(self.path).query, keep_blank_values=True))
             registry = getattr(self.server, "registry", DEFAULT_REGISTRY)
-            self._serve_stream(query, registry)
+            self._serve_stream(query, registry, identity)
             return
         if self.command == "GET" and route.startswith("/api/"):
             query = dict(parse_qsl(urlsplit(self.path).query, keep_blank_values=True))
             registry = getattr(self.server, "registry", DEFAULT_REGISTRY)
             sessions_db = getattr(self.server, "sessions_db", None)
             try:
-                visible = (allowed_slugs(
-                    self.headers,  # type: ignore[arg-type]
-                    registry,
-                    getattr(self.server, "tokens_db", None))
-                    if route == "/api/projects" else None)
+                visible = None
+                if route == "/api/projects":
+                    visible = list(identity.projects) if identity else allowed_slugs(
+                        self.headers,  # type: ignore[arg-type]
+                        registry, getattr(self.server, "tokens_db", None))
                 status, payload = handle_get(
                     route, slug, query, registry, sessions_db, visible)
             except FileNotFoundError as e:

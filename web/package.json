@@ -5,13 +5,14 @@
   "type": "module",
   "description": "TideTable VPS hub dashboard: read-only SvelteKit fleet wall over the core API (task 1.3.1 scaffold).",
   "scripts": {
+    "test": "node --test dashboard.test.js",
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "dependencies": {
     "@sveltejs/adapter-node": "^2.1.0",
-    "better-auth": "^1.3.0",
+    "better-auth": "1.7.5",
     "svelte": "^5.0.0"
   },
   "devDependencies": {

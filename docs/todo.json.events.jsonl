@@ -26,3 +26,12 @@
 {"at": "2026-12-23T05:45:20Z", "event": "done", "task": "4.0.6", "owner": "michael", "from": "pending", "to": "done", "changelog": "Remote-mode docs and 0.13.0, checked against the success criteria", "phase_complete": true}
 {"at": "2026-12-23T10:52:40Z", "event": "start", "task": "5.0.1", "owner": "Morrissey5070Ti:77348", "from": "pending", "to": "in_progress", "lease_expires_at": "2026-12-23T14:52:40Z"}
 {"at": "2026-12-23T11:03:44Z", "event": "done", "task": "5.0.1", "owner": "Morrissey5070Ti:77348", "from": "in_progress", "to": "done"}
+{"at": "2026-12-26T00:56:58Z", "event": "start", "task": "6.0.1", "owner": "codex-phase6", "from": "pending", "to": "in_progress", "lease_expires_at": "2026-12-26T01:56:58Z"}
+{"at": "2026-12-26T00:58:56Z", "event": "done", "task": "6.0.1", "owner": "codex-phase6", "from": "in_progress", "to": "done", "changelog": "Defined the multi-user identity model and project role matrix with a tested route fixture."}
+{"at": "2026-12-26T01:09:28Z", "event": "start", "task": "6.0.2", "owner": "codex-phase6", "from": "pending", "to": "in_progress", "lease_expires_at": "2026-12-26T02:09:28Z"}
+{"at": "2026-12-26T01:18:40Z", "event": "done", "task": "6.0.2", "owner": "codex-phase6", "from": "in_progress", "to": "done", "changelog": "Added optional Authentik login with Better Auth, renewable sessions and signed project-scoped dashboard reads and streams. Verified with simulated OIDC."}
+{"at": "2026-12-26T01:19:25Z", "event": "start", "task": "6.0.3", "owner": "codex-phase6", "from": "pending", "to": "in_progress", "lease_expires_at": "2026-12-26T02:19:25Z"}
+{"at": "2026-12-26T01:23:39Z", "event": "add", "task": "6.0.10", "owner": "Morrissey5070Ti:18156", "to": "pending", "complexity": "High", "agent": "pro_dev_agent"}
+{"at": "2026-12-26T01:23:44Z", "event": "start", "task": "6.0.10", "owner": "codex-phase6", "from": "pending", "to": "in_progress", "lease_expires_at": "2026-12-26T02:23:44Z"}
+{"at": "2026-12-26T01:31:23Z", "event": "done", "task": "6.0.3", "owner": "codex-phase6", "from": "in_progress", "to": "done", "changelog": "Added administrator bootstrap, in-app invitations, team and direct project roles, disabled accounts and persistent access audit. Verified grant and removal in a two-user browser test."}
+{"at": "2026-12-26T01:31:23Z", "event": "done", "task": "6.0.10", "owner": "codex-phase6", "from": "in_progress", "to": "done", "changelog": "Added optional Tidepool operator login with encrypted per-session credentials and identity revalidation. Tested with simulated Tidepool APIs."}

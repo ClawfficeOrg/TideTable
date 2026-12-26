@@ -19,6 +19,10 @@ services:
     # ./projects on the VPS; the image's own `tidetable` user is 10001.
     user: "1002:1002"
     env_file: .env
+    environment:
+      # The core verifies dashboard proofs and never performs OIDC login.
+      AUTHENTIK_CLIENT_SECRET: ""
+      BETTER_AUTH_SECRET: ""
     volumes:
       - ./projects:/app/projects
       - ./deploy/registry.json:/app/projects/registry.json:ro
@@ -35,6 +39,37 @@ services:
       - "traefik.http.routers.tidetable.tls=true"
       - "traefik.http.routers.tidetable.tls.certresolver=cloudflare-ct"
       - "traefik.http.services.tidetable.loadbalancer.server.port=8471"
+
+  dashboard:
+    profiles: [dashboard]
+    build: ./web
+    restart: unless-stopped
+    depends_on: [core]
+    environment:
+      ORIGIN: https://${TK_DASHBOARD_HOST:-dashboard.invalid}
+      TK_CORE_URL: http://core:8471
+      TK_TIDEPOOL_URL: ${TK_TIDEPOOL_URL:-}
+      TK_AUTH_DB: /data/auth.sqlite
+      TK_DASHBOARD_KEY: ${TK_DASHBOARD_KEY:-}
+      AUTHENTIK_ISSUER: ${AUTHENTIK_ISSUER:-}
+      AUTHENTIK_CLIENT_ID: ${AUTHENTIK_CLIENT_ID:-}
+      AUTHENTIK_CLIENT_SECRET: ${AUTHENTIK_CLIENT_SECRET:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+    volumes:
+      - dashboard-auth:/data
+    networks: [proxy-public]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy-public"
+      - "traefik.http.routers.tidetable-dashboard.rule=Host(`${TK_DASHBOARD_HOST:-dashboard.invalid}`)"
+      - "traefik.http.routers.tidetable-dashboard.entrypoints=websecure"
+      - "traefik.http.routers.tidetable-dashboard.middlewares=security-headers@file"
+      - "traefik.http.routers.tidetable-dashboard.tls=true"
+      - "traefik.http.routers.tidetable-dashboard.tls.certresolver=cloudflare-ct"
+      - "traefik.http.services.tidetable-dashboard.loadbalancer.server.port=3000"
+
+volumes:
+  dashboard-auth:
 
 networks:
   proxy-public:

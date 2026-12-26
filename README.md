@@ -172,6 +172,10 @@ mounts `./projects` for the todo files it writes, and mounts
 the shared `proxy-public` network; the `/api` route carries no forwardAuth, so
 machine agents authenticate with the bearer token at the app layer.
 
+The optional [dashboard](docs/multi-user.md#run-the-dashboard) supports Authentik
+and Tidepool operator login, team management and per-project access. It stays disabled
+unless you enable the `dashboard` Compose profile.
+
 Keep `TK_API_TOKEN` for yourself: it opens every project. Give each machine its
 own token with `tidetable mint-token <slug>`, which opens only that project.
 

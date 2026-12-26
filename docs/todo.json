@@ -1065,7 +1065,7 @@
         {
           "id": "6.0.1",
           "title": "Define the identity model and project permission matrix",
-          "status": "pending",
+          "status": "done",
           "goal": "Specify stable identities for people, service agents and their workers. Map every hub operation to Admin, Maintainer, Developer, Viewer and Agent permissions. Separate global administration from project membership.",
           "touches": [
             "docs/multi-user.md",
@@ -1079,12 +1079,15 @@
           "complexity": "Medium",
           "agent": "mid_dev_agent",
           "created_at": "2026-12-18T15:50:02Z",
-          "updated_at": "2026-12-18T15:50:02Z"
+          "updated_at": "2026-12-26T00:58:56Z",
+          "started_at": "2026-12-26T00:56:58Z",
+          "changelog": "Defined the multi-user identity model and project role matrix with a tested route fixture.",
+          "completed_at": "2026-12-26T00:58:56Z"
         },
         {
           "id": "6.0.2",
           "title": "Connect dashboard sign-in to Authentik via Better Auth",
-          "status": "pending",
+          "status": "done",
           "goal": "Use SvelteKit and Authentik OIDC for login, callback, session renewal and logout. Bind users by issuer and subject. Give the hub a verifiable user identity on proxied requests and streams.",
           "touches": [
             "web/src",
@@ -1105,12 +1108,15 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:02Z",
-          "updated_at": "2026-12-18T15:50:02Z"
+          "updated_at": "2026-12-26T01:18:40Z",
+          "started_at": "2026-12-26T01:09:28Z",
+          "changelog": "Added optional Authentik login with Better Auth, renewable sessions and signed project-scoped dashboard reads and streams. Verified with simulated OIDC.",
+          "completed_at": "2026-12-26T01:18:40Z"
         },
         {
           "id": "6.0.3",
           "title": "Manage users, teams and project role assignments",
-          "status": "pending",
+          "status": "done",
           "goal": "Persist memberships and role grants in the hub. Provide protected administration routes and dashboard controls to bootstrap the first admin, invite or disable users, manage teams and grant or revoke project access.",
           "touches": [
             "tidetable/access.py",
@@ -1128,7 +1134,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:03Z",
-          "updated_at": "2026-12-18T15:50:03Z"
+          "updated_at": "2026-12-26T01:31:23Z",
+          "started_at": "2026-12-26T01:19:25Z",
+          "changelog": "Added administrator bootstrap, in-app invitations, team and direct project roles, disabled accounts and persistent access audit. Verified grant and removal in a two-user browser test.",
+          "completed_at": "2026-12-26T01:31:23Z"
         },
         {
           "id": "6.0.4",
@@ -1274,6 +1283,32 @@
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:05Z",
           "updated_at": "2026-12-18T15:50:05Z"
+        },
+        {
+          "id": "6.0.10",
+          "title": "Sign in with Tidepool operator credentials",
+          "status": "done",
+          "goal": "Offer Tidepool as a dashboard identity connector alongside Authentik. Verify operators with the pool and use TideTable memberships.",
+          "touches": [
+            "web/src",
+            "tidetable/auth.py",
+            "web/dashboard.test.js",
+            ".env.example",
+            "docker-compose.yml"
+          ],
+          "success": [
+            "Test Tidepool login, operator identity, disabled connector, token revocation and logout. Never store the operator password or send a pool token to the browser."
+          ],
+          "prerequisites": [
+            "6.0.2"
+          ],
+          "complexity": "High",
+          "agent": "pro_dev_agent",
+          "created_at": "2026-12-26T01:23:39Z",
+          "updated_at": "2026-12-26T01:31:23Z",
+          "started_at": "2026-12-26T01:23:44Z",
+          "changelog": "Added optional Tidepool operator login with encrypted per-session credentials and identity revalidation. Tested with simulated Tidepool APIs.",
+          "completed_at": "2026-12-26T01:31:23Z"
         }
       ],
       "prerequisites": [

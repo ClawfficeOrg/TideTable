@@ -1,0 +1,159 @@
+# Multi-user hub policy
+
+The dashboard supports Authentik and Tidepool sign-in, project reads, invitations,
+team membership and role administration. Viewer, Developer and Maintainer all
+grant dashboard reads today. Write permissions and verified claim ownership
+remain planned. Existing machine credentials still use the legacy hub policy.
+
+## Run the dashboard
+
+Use a separate HTTPS hostname for the dashboard. Keep the machine API hostname
+pointed at the core. Configure at least one connector in the root `.env` using
+[.env.example](../.env.example) as a template.
+
+### Authentik
+
+Configure a confidential OAuth2/OIDC provider with a signing key, authorization
+code flow, PKCE and the openid, profile and email scopes. Register the exact
+redirect URI `https://dashboard.example.com/api/auth/callback/authentik` with
+your own host. Set `AUTHENTIK_CLIENT_ID`, `AUTHENTIK_CLIENT_SECRET` and the
+application issuer `AUTHENTIK_ISSUER` with its trailing slash. The discovery
+document must be at `.well-known/openid-configuration` relative to that issuer.
+
+### Tidepool
+
+Set `TK_TIDEPOOL_URL=https://pool.example.com` to the trusted pool API origin
+without a trailing slash. Leave it empty to hide the connector. You can run
+Tidepool alone by leaving the Authentik settings empty.
+
+**Sign in with Tidepool** accepts the existing operator email and password.
+The dashboard forwards them over HTTPS to the configured pool’s
+`POST /v1/pool/login`. It checks `GET /v1/pool/me` at login and on subsequent
+authenticated requests. Complete any mandatory password change in Tidepool
+first. The password is never saved. Better Auth sets a dashboard session
+cookie and the dashboard stores the pool token encrypted per session. Sign-out
+attempts `POST /v1/pool/logout` and ends the local session even if the pool
+is unreachable. A pool outage blocks Tidepool-backed access.
+
+This is credential-based login. An existing Tidepool browser session does
+not automatically sign you in. Tidepool organization roles confer no hub
+privileges. Authentik and Tidepool produce distinct account IDs even if
+the same person uses the same email for both.
+
+### Deployment and first administrator
+
+1. Set `TK_DASHBOARD_HOST` and generate independent random values for
+   `BETTER_AUTH_SECRET` and `TK_DASHBOARD_KEY` (run
+   `python -c "import secrets; print(secrets.token_hex(32))"` twice).
+   Keep the core administrator bearer separate. Do not commit secrets.
+2. On the [self-hosted hub](../README.md#self-hosting-the-hub) run
+   `docker compose --profile dashboard up -d --build`. Protect and back up
+   the dashboard-auth volume and `projects/access.sqlite` with the services stopped.
+3. Sign in and expand your name to copy your account ID. Verify the intended
+   administrator’s ID, set `TK_BOOTSTRAP_ADMIN` to that value in `.env` and run
+   `docker compose up -d --force-recreate core`. Only that account can open
+   **Access** and select **Become administrator**. After setup remove the
+   bootstrap value and recreate the core. The hub refuses to disable or
+   demote the last active admin.
+4. Invite people by their dashboard account ID. Invitations are in-app.
+   Recipients sign in with that same connector and open **Access** to accept.
+   Assign roles directly or to a team. Removing a member removes inherited
+   access and preserves independent grants. Disabling an account blocks reads
+   and removes admin privileges. Reinviting it restores existing memberships
+   after acceptance. Grant yourself a project role to read its tasks.
+
+The core imports `TK_DASHBOARD_READERS` once on first use as direct Viewer
+grants. Subsequent edits use **Access**. The panel displays the latest 50
+audit records. The database retains earlier entries. Each change and its
+actor, target, project where applicable and details commit together.
+
+Account IDs are SHA-256 hex digests of UTF-8 JSON arrays without whitespace.
+Authentik uses `[issuer,subject]`. Tidepool uses
+`["tidepool:"+origin,organizationId,operatorId]`. The proxy signs the request
+target and a short-lived assertion. Administration writes also bind the body
+and a unique nonce. Active streams check grants before delivering new events
+and reconnect to renew proof roughly every 30 seconds. Signing out of the
+dashboard does not end an upstream Authentik SSO session.
+
+For local tests use Node 24.22.1 or newer in `web/`. Run `npm ci`, `npm test`,
+`npm run build` and `npx svelte-check`. Set `TEST_DASHBOARD_BUILD=1` and
+rerun `npm test` to exercise the built HTTP server. Both modes simulate Authentik and the Tidepool operator API.
+
+## Planned access controls
+
+The [permission fixture](../tests/fixtures/permissions.json) names every route by
+method and template. Use it as expected results for Python and Rust tests, independent
+of the implementation.
+
+## Who is acting?
+
+* **Person.** After Authentik login, Better Auth binds the validated OIDC
+  [issuer and subject](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)
+  to an immutable hub principal ID. Check the configured issuer, audience, signature,
+  lifetime and login flow before binding. Never merge by email or display name.
+  The dashboard keeps its session server-side and forwards short-lived proof the
+  hub verifies for its own audience. A forwarded username alone carries no authority.
+* **Service agent.** Each service has its own hub-issued principal ID and explicit
+  Agent memberships. A credential resolves to one principal. Rotation preserves
+  that ID. An agent cannot inherit human roles or administer credentials.
+* **Worker.** The hub binds a worker ID to a principal and project. Separate
+  concurrent workers receive distinct credentials. A CLI can resume its default
+  worker across commands by presenting the same binding. The server verifies that
+  binding on every request. Host, PID, display name, owner, actor and agent_id are
+  labels only. Neither a public worker ID nor a copied label proves ownership.
+
+## Permission matrix
+
+Admin is a global role. Project roles apply independently to each slug. An Admin
+needs explicit project membership to read or change a roadmap. Record grants,
+including self-grants, in the administration audit log.
+
+| Operation | Admin alone | Maintainer | Developer | Viewer | Agent |
+| --- | --- | --- | --- | --- | --- |
+| Register projects, administer users, teams, memberships and global roles | Yes | — | — | — | — |
+| Issue machine tokens or revoke any credential | Yes | — | — | — | — |
+| Manage own personal credentials within existing grants | — | Yes | Yes | Yes | — |
+| Discover authorized projects, read data, replay and follow events | — | Yes | Yes | Yes | Yes |
+| Claim available work, renew own lease, report own presence | — | Yes | Yes | — | Yes |
+| Complete, defer or reset own live claim | — | Yes | Yes | — | Yes |
+| Clear a human review | — | Yes | Yes | — | — |
+| Add phases or tasks, edit metadata, retire or reopen work | — | Yes | — | — | — |
+| Recover another worker’s claim or request a supported force operation | — | Yes | — | — | — |
+
+### How to apply the matrix
+
+1. Authenticate first. Reject missing, invalid, expired, revoked or disabled
+   identities with 401. In multi-user mode the shared legacy bearer and unbound
+   machine tokens cannot act as principals. Bootstrap the first admin separately.
+2. Combine current direct and team grants within the requested project. Intersect
+   them with the credential’s slug list and scopes. Reads require read scope and
+   project mutations require write scope. A wildcard cannot add a role. Personal
+   credentials cannot confer global administration. Check the target principal’s
+   grants when minting. Prevent removal of the last active admin.
+3. [Deny by default](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
+   Reject unauthorized operations with 403 before loading project data. Filter
+   discovery, stream replay and live delivery per project, including requests
+   without a slug filter. Empty grants yield an empty project list and no events.
+   Recheck before delivery and stop access when a grant or session expires.
+4. Apply claim rules under the existing write lock. Keep prerequisite, stale-base,
+   status and lease checks in the shared transition logic. Use the verified
+   principal and worker pair for next, start, refresh and release. Heartbeat
+   updates presence only. A sibling worker gets the same conflict as a stranger
+   on a live claim (409). After expiry, acquire a fresh claim before finishing.
+5. Developers and agents must hold the live claim to finish, defer or reset.
+   A Maintainer may also transition unclaimed work or reopen a completed task.
+   Force requires both the underlying permission and Maintainer, a supported
+   verb and a recorded reason. It cannot grant access, bypass stale-base checks
+   or steal a live claim through start. Recover with an explicit forced reset
+   before reassignment. For overrides record the verified actor, worker, prior
+   holder, reason and outcome with the transition. Never log bearer secrets.
+   Leave local file workflows unchanged.
+
+## Examples
+
+Sam is Developer on alpha and Viewer on beta. Sam can follow both streams,
+claim alpha work and read beta history. A beta write fails even with a
+write-capable credential. The builder service can work only on alpha and
+cannot clear human reviews. Lee has signed in without membership and sees
+an empty list. Ops can register a project as Admin but needs a project grant
+to see its tasks.

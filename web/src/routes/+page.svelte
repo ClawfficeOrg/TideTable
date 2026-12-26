@@ -47,7 +47,7 @@
     try {
       await loadFleet();
       const slugs = projects.map((p) => p.slug);
-      stream = subscribeStream(slugs, onStreamEvent);
+      if (slugs.length) stream = subscribeStream(slugs, onStreamEvent);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -65,13 +65,6 @@
   <header>
     <h1>TideTable Fleet</h1>
     <div class="auth">
-      <!-- BetterAuth OIDC: sign-in goes through Authentik (the OIDC IdP).
-           Wiring lands with the auth step: better-auth generic-OAuth provider
-           with issuer from AUTHENTIK_ISSUER env (compose), session checked in
-           hooks.server.ts; no secrets ever live in this client bundle. -->
-      <button disabled title="BetterAuth OIDC via AUTHENTIK_ISSUER — wiring lands with auth step">
-        Sign in with Authentik
-      </button>
       {#if live}
         <span class="live" title="Receiving /api/stream events">● live</span>
       {:else}
@@ -85,7 +78,7 @@
   {:else if error}
     <p class="error">Failed to load fleet: {error}</p>
   {:else if projects.length === 0}
-    <p>No projects in registry.</p>
+    <p>No projects are available to this account. Share your account ID with the hub administrator to request access, or <a href="/access">open Access</a> to accept an invitation.</p>
   {:else}
     <table>
       <thead>

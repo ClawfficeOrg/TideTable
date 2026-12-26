@@ -6,20 +6,6 @@
 //   GET /api/stream        -> SSE frames, one JSON event per `data:` line
 //                            with `?slugs=a,b&since=ID` replay params (ID = a frame's `id:`).
 //
-// BetterAuth OIDC note (Authentik is the IdP only):
-//   Browser login must NOT point at the core API directly — /api takes the
-//   TK_API_TOKEN bearer (serve.py check_bearer), which EventSource/fetch from
-//   a browser cannot attach. The wiring that lands with the auth step is:
-//     1. better-auth (see dependency in web/package.json) configured with a
-//        generic-OAuth/OIDC provider whose `issuer` is AUTHENTIK_ISSUER
-//        (compose passes it as env; never hardcode the URL or any secret here).
-//     2. SvelteKit server load (+page.server.ts / hooks.server.ts) holds the
-//        BetterAuth session and proxies core reads server-side, attaching the
-//        bearer from server env. This client module then keeps calling the
-//        same-origin /api/* paths and needs no token of its own.
-//   Until that proxy lands, local dev can point API_BASE at the core port
-//   (http://127.0.0.1:8471) and pass the dev bearer explicitly.
-
 export interface ProjectEntry {
   slug: string;
   name?: string;
@@ -54,25 +40,10 @@ export interface StreamEvent {
   [key: string]: unknown;
 }
 
-// Same-origin by default: dashboard served at tk.example.com, API under
-// Traefik PathPrefix(`/api`) on the same host (deploy/compose.yml).
-// Override for local dev, e.g. "http://127.0.0.1:8471".
-export const API_BASE: string =
-  (typeof import.meta !== 'undefined' &&
-    (import.meta as unknown as { env?: Record<string, string> }).env?.['VITE_API_BASE']) ||
-  '';
-
-export interface FetchOptions {
-  /** Dev-only bearer; prod attaches it in the server-side proxy (see note above). */
-  token?: string;
-}
-
-function headers(token?: string): Record<string, string> {
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
-async function getJson<T>(path: string, opts: FetchOptions = {}): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { headers: headers(opts.token) });
+// Only the SvelteKit server authenticates requests to the hub.
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(path);
+  if (res.status === 401) window.location.replace('/login');
   if (!res.ok) {
     throw new Error(`GET ${path}: ${res.status}`);
   }
@@ -80,18 +51,18 @@ async function getJson<T>(path: string, opts: FetchOptions = {}): Promise<T> {
 }
 
 /** Fleet registry: every slug the core API serves. */
-export function fetchProjects(opts: FetchOptions = {}): Promise<ProjectEntry[]> {
-  return getJson<{ projects: ProjectEntry[] }>('/api/projects', opts).then(
+export function fetchProjects(): Promise<ProjectEntry[]> {
+  return getJson<{ projects: ProjectEntry[] }>('/api/projects').then(
     (d) => d.projects ?? []
   );
 }
 
 /** Per-project phase/task snapshot (counts, bars, badges all derive from this). */
-export function fetchProjectList(slug: string, opts: FetchOptions = {}): Promise<ListPayload> {
-  return getJson<ListPayload>(`/api/${encodeURIComponent(slug)}/list`, opts);
+export function fetchProjectList(slug: string): Promise<ListPayload> {
+  return getJson<ListPayload>(`/api/${encodeURIComponent(slug)}/list`);
 }
 
-export interface StreamOptions extends FetchOptions {
+export interface StreamOptions {
   /** The `id:` of the last frame seen; opaque, not a number. */
   since?: string;
 }
@@ -110,11 +81,7 @@ export function subscribeStream(
   if (slugs.length > 0) params.set('slugs', slugs.join(','));
   if (opts.since) params.set('since', opts.since);
   const query = params.toString();
-  const url = `${API_BASE}/api/stream${query ? `?${query}` : ''}`;
-  // NOTE: EventSource cannot send Authorization headers; authed streaming
-  // goes through the server-side proxy (see module note). The `token`
-  // option is accepted for API symmetry and ignored here until then.
-  void opts.token;
+  const url = `/api/stream${query ? `?${query}` : ''}`;
   const source = new EventSource(url);
   source.onmessage = (msg: MessageEvent) => {
     try {
@@ -198,32 +165,28 @@ export interface HistoryEvent {
 }
 
 /** Presence for one slug: GET /api/<slug>/sessions (sessions.py list_sessions). */
-export function fetchSessions(slug: string, opts: FetchOptions = {}): Promise<AgentSession[]> {
+export function fetchSessions(slug: string): Promise<AgentSession[]> {
   return getJson<{ sessions: AgentSession[] }>(
-    `/api/${encodeURIComponent(slug)}/sessions`,
-    opts
+    `/api/${encodeURIComponent(slug)}/sessions`
   ).then((d) => d.sessions ?? []);
 }
 
 /** Ready + disjoint split + blockers: GET /api/<slug>/ready?disjoint=1. */
 export function fetchReady(
   slug: string,
-  disjoint = true,
-  opts: FetchOptions = {}
+  disjoint = true
 ): Promise<ReadyPayload> {
   const query = disjoint ? '?disjoint=1' : '';
-  return getJson<ReadyPayload>(`/api/${encodeURIComponent(slug)}/ready${query}`, opts);
+  return getJson<ReadyPayload>(`/api/${encodeURIComponent(slug)}/ready${query}`);
 }
 
 /** Event tail: GET /api/<slug>/history?limit=N, oldest first. */
 export function fetchHistory(
   slug: string,
-  limit = 50,
-  opts: FetchOptions = {}
+  limit = 50
 ): Promise<HistoryEvent[]> {
   return getJson<{ events: HistoryEvent[] }>(
-    `/api/${encodeURIComponent(slug)}/history?limit=${limit}`,
-    opts
+    `/api/${encodeURIComponent(slug)}/history?limit=${limit}`
   ).then((d) => d.events ?? []);
 }
 

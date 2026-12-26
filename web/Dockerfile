@@ -13,8 +13,8 @@ FROM node:24.22.1-alpine AS build
 # See https://emudhra.we-have-a-problem.com
 RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 WORKDIR /app
-COPY package.json ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit
 COPY . .
 RUN npm run build
 
@@ -33,8 +33,8 @@ RUN apk add --no-cache --upgrade ca-certificates ca-certificates-bundle
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/build ./build
-COPY --from=build /app/package.json ./
-RUN npm install --omit=dev
+COPY --from=build /app/package.json /app/package-lock.json ./
+RUN npm ci --omit=dev --no-audit
 EXPOSE 3000
 ENV PORT=3000
 CMD ["node", "build"]
