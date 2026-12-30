@@ -1,0 +1,102 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "done"
+          }
+        ],
+        "release": {
+          "version": "v1.0.0",
+          "tag_on_complete": true,
+          "release_notes": "First release",
+          "changelog_entries": [
+            "Initial work"
+          ]
+        }
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "ready",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"ready\": [],\n  \"disjoint\": false,\n  \"deferred\": [],\n  \"conflicts\": [],\n  \"in_progress\": [],\n  \"blocked\": []\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "next",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"task\": null,\n  \"blocked\": []\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is already done. Use reset to reopen it.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "done",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "Task 1.0.1 is already done.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "release",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"phase\": \"1.0\",\n  \"version\": \"v1.0.0\",\n  \"tag_on_complete\": true,\n  \"release_notes\": \"First release\",\n  \"changelog_entries\": [\n    \"Initial work\"\n  ],\n  \"complete\": true,\n  \"tag_command\": [\n    \"git\",\n    \"-C\",\n    \"<root>\",\n    \"tag\",\n    \"-a\",\n    \"-m\",\n    \"<message>\",\n    \"--\",\n    \"v1.0.0\"\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-defer",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "Task 1.0.1 is already done.\n"
+    }
+  ]
+}

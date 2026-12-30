@@ -8,7 +8,7 @@ use tidetable_tui::hub::{spawn_stream, HubSource, StreamMsg, UreqHttp};
 use tidetable_tui::motion;
 use tidetable_tui::refresh::{Refresher, Watcher};
 use tidetable_tui::review::Ticks;
-use tidetable_tui::source::{CliRunner, LocalSource, Snapshot, SourceError};
+use tidetable_tui::source::{LocalSource, Snapshot, SourceError};
 use tidetable_tui::theme::Theme;
 use tidetable_tui::ui;
 use tidetable_tui::worker::{Answer, Worker};
@@ -84,7 +84,11 @@ fn open_hub(
 }
 
 fn open_local(cwd: &Path, file: Option<PathBuf>, owner: Option<String>) -> Worker {
-    let mut local = LocalSource::new(CliRunner::default(), cwd.to_path_buf()).with_owner(owner);
+    #[cfg(feature = "core")]
+    let runner = tidetable_tui::CoreRunner;
+    #[cfg(not(feature = "core"))]
+    let runner = tidetable_tui::CliRunner::default();
+    let mut local = LocalSource::new(runner, cwd.to_path_buf()).with_owner(owner);
     if let Some(f) = file {
         local.choose(f);
     }

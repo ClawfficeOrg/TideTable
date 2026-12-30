@@ -1,0 +1,102 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "cancelled"
+          },
+          {
+            "id": "1.0.2",
+            "title": "Test",
+            "status": "pending",
+            "prerequisites": [
+              "1.0.1"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "validate",
+        "todo.json"
+      ],
+      "exit": 0,
+      "stdout": "✓ Schema: todo.json matches todo-v1.schema.json\n! Warning: task 1.0.2 requires 1.0.1, which is cancelled and can never be done — 1.0.2 is blocked forever\n✓ Semantics: ids unique, prerequisites resolve, no cycles\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "ready",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"ready\": [],\n  \"disjoint\": false,\n  \"deferred\": [],\n  \"conflicts\": [],\n  \"in_progress\": [],\n  \"blocked\": [\n    {\n      \"id\": \"1.0.2\",\n      \"title\": \"Test\",\n      \"blocked_by\": [\n        \"task 1.0.1\"\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "next",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"task\": null,\n  \"blocked\": [\n    {\n      \"id\": \"1.0.2\",\n      \"title\": \"Test\",\n      \"blocked_by\": [\n        \"task 1.0.1\"\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is cancelled. Use reset to reopen it.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-defer",
+        "todo.json",
+        "1.0.1",
+        "--force"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is cancelled. Use reset to reopen it first.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.2"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.2 is blocked by: task 1.0.1\nFinish those first, or pass --force to override.\n"
+    }
+  ]
+}

@@ -12,6 +12,11 @@ metadata:
 
 # TideTable Skill
 
+These instructions cover the installed Python CLI. A development build whose
+`--version` ends in `(rust)` supports explicit local paths, `serve` and
+`--server URL` for the hub commands. Use `--local` for file-only operations
+such as `convert` and `release` when a hub is configured.
+
 Task management for autonomous agents using structured JSON instead of markdown. Stable IDs, dependency DAG, parallel execution groups, and semver version mapping.
 
 ## When to Use
@@ -337,8 +342,9 @@ tidetable agents set pro_dev_agent --model claude-opus-5 --scope repo
 shows Now / Upcoming / Done / Review for a todo file or hub project (`--server URL SLUG`,
 token from `$TIDETABLE_TOKEN`). Hub mode resolves the slug from the argument,
 `$TIDETABLE_PROJECT`, a `slug` key in `.tidetable/config.json`, or a picker; 401 and 403 stop
-retrying and say what to change. Humans use it; agents keep using the CLI. It never writes a
-todo file: `s` start, `d` done, `l` defer, `c` clear and `x` reject all run the CLI locally
+retrying and say what to change. Humans use it; agents keep using the CLI. Run
+`tidetable-tui --local docs/todo.json` directly without Python. The keys
+`s` start, `d` done, `l` defer, `c` clear and `x` reject use the Rust core locally
 or the matching hub route (`--read-only` disables them). Details:
 `docs/integration-guide.md`.
 

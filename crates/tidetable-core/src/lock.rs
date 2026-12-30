@@ -240,8 +240,8 @@ fn held_by(info: &Map<String, Value>) -> String {
     )
 }
 
-/// The path as Python's `pathlib` prints it, since the timeout message quotes it.
-fn tidy(path: &Path) -> PathBuf {
+/// The path as Python's `pathlib` prints it, for output that quotes it.
+pub(crate) fn tidy(path: &Path) -> PathBuf {
     path.components()
         .filter(|c| *c != Component::CurDir)
         .collect()

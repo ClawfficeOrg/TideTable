@@ -1,0 +1,108 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "pending",
+            "touches": [
+              "src/main.rs"
+            ]
+          },
+          {
+            "id": "1.0.2",
+            "title": "Test",
+            "status": "pending",
+            "touches": [
+              "src"
+            ]
+          },
+          {
+            "id": "1.0.3",
+            "title": "Ship",
+            "status": "pending",
+            "touches": [
+              "docs/guide.md"
+            ]
+          },
+          {
+            "id": "1.0.4",
+            "title": "Verify",
+            "status": "pending",
+            "prerequisites": [
+              "1.0.3"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "ready",
+        "todo.json",
+        "--disjoint",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"ready\": [\n    {\n      \"id\": \"1.0.1\",\n      \"title\": \"Build\",\n      \"status\": \"pending\",\n      \"touches\": [\n        \"src/main.rs\"\n      ],\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-sonnet-5\",\n      \"agent\": \"mid_dev_agent\",\n      \"agent_derived\": true\n    },\n    {\n      \"id\": \"1.0.3\",\n      \"title\": \"Ship\",\n      \"status\": \"pending\",\n      \"touches\": [\n        \"docs/guide.md\"\n      ],\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-sonnet-5\",\n      \"agent\": \"mid_dev_agent\",\n      \"agent_derived\": true\n    }\n  ],\n  \"disjoint\": true,\n  \"deferred\": [\n    {\n      \"id\": \"1.0.2\",\n      \"title\": \"Test\",\n      \"conflicts_with\": [\n        \"1.0.1\"\n      ]\n    }\n  ],\n  \"conflicts\": [\n    {\n      \"a\": \"1.0.1\",\n      \"b\": \"1.0.2\",\n      \"paths\": [\n        \"src/main.rs ~ src\"\n      ]\n    }\n  ],\n  \"in_progress\": [],\n  \"blocked\": [\n    {\n      \"id\": \"1.0.4\",\n      \"title\": \"Verify\",\n      \"blocked_by\": [\n        \"task 1.0.3\"\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "sidebar",
+        "todo.json",
+        "--width",
+        "20",
+        "--height",
+        "10",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"current\": {\n    \"tasks\": [],\n    \"more\": 0\n  },\n  \"concurrent\": {\n    \"tasks\": [\n      {\n        \"id\": \"1.0.1\",\n        \"title\": \"Build\",\n        \"icon\": \"·\",\n        \"status\": \"pending\",\n        \"touches\": [\n          \"main.rs\"\n        ]\n      },\n      {\n        \"id\": \"1.0.3\",\n        \"title\": \"Ship\",\n        \"icon\": \"·\",\n        \"status\": \"pending\",\n        \"touches\": [\n          \"guide.md\"\n        ]\n      }\n    ],\n    \"more\": 0,\n    \"deferred\": 1\n  },\n  \"upcoming\": {\n    \"tasks\": [\n      {\n        \"id\": \"1.0.2\",\n        \"title\": \"Test\",\n        \"icon\": \"·\",\n        \"status\": \"pending\",\n        \"touches\": [\n          \"src\"\n        ]\n      },\n      {\n        \"id\": \"1.0.4\",\n        \"title\": \"Verify\",\n        \"icon\": \"·\",\n        \"status\": \"pending\",\n        \"blocked_by\": [\n          \"task 1.0.3\"\n        ]\n      }\n    ],\n    \"more\": 0\n  },\n  \"phase\": {\n    \"id\": \"1.0\",\n    \"title\": \"Foundation\",\n    \"tree\": [\n      \"[·] 1.0.1 — Build\",\n      \"[·] 1.0.2 — Test\",\n      \"[·] 1.0.3 — Ship\"\n    ],\n    \"more\": 1\n  },\n  \"overall\": {\n    \"tree\": [\n      \"Phase 1.0: 0/4 done\"\n    ],\n    \"more\": 0\n  },\n  \"run\": null\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "sidebar",
+        "todo.json",
+        "--width",
+        "40",
+        "--height",
+        "10"
+      ],
+      "exit": 0,
+      "stdout": "TideTable\n════════════════════════════════════════\nCurrent\n────────────────────────────────────────\n  (none)\nConcurrent (safe to fan out)\n────────────────────────────────────────\n  · 1.0.1 — Build\n  touches: main.rs\n  · 1.0.3 — Ship\n  touches: guide.md\nUpcoming\n────────────────────────────────────────\n  · 1.0.2 — Test\n  touches: src\n  · 1.0.4 — Verify [waits: task 1.0.3]\nPhase 1.0: Foundation\n────────────────────────────────────────\n  [·] 1.0.1 — Build\n  [·] 1.0.2 — Test\n  [·] 1.0.3 — Ship\n  …1 more\nOverall\n────────────────────────────────────────\n  Phase 1.0: 0/4 done\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "convert",
+        "todo.json"
+      ],
+      "exit": 0,
+      "stdout": "# Fixture — v1 (1.0.0)\n\nLocal parity test\n\n## Phase 1.0 — Foundation\n\nBuild a CLI\n\n- [ ] **1.0.1** Build (pending)\n  - Touches: src/main.rs\n- [ ] **1.0.2** Test (pending)\n  - Touches: src\n- [ ] **1.0.3** Ship (pending)\n  - Touches: docs/guide.md\n- [ ] **1.0.4** Verify (pending)\n  - Requires: 1.0.3\n"
+    }
+  ]
+}

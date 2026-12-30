@@ -1,7 +1,39 @@
 # Rust port: the contract tkrun depends on
 
-**Status:** started. `crates/tidetable-core` has the model, storage and lock (§5); no
-command is ported and nothing uses the crate yet.
+**Status:** started. `crates/tidetable-core` has the model, storage and lock (§5),
+scheduling, path conflicts, and the `--json` output and exit codes of `ready`, `next`, `list`,
+`deps`, `parallel` and `history`. It also implements `validate` and the six `agents`
+subcommands, including per-setting `_sources` and locked configuration edits.
+The local handlers in `mutations::Mutation` cover `start`, `done`, `look-defer`,
+`look-queue`, `look-clear`, `reset`, `status`, `add` and `add-phase`. The caller
+passes the resolved file path to `run`. The library returns stdout text and
+the exit code. Completing a phase reports release readiness without tagging.
+The core also renders the sidebar and exports Markdown. `commands::sidebar`
+looks up local run state. Embedders with a loaded roadmap can supply the run
+state directly to `sidebar::sidebar_payload` and pass the result to
+`sidebar::render_sidebar`. `convert::to_markdown` returns text and
+`convert::convert` also supports an output path.
+The TUI uses the core by default. Each local refresh loads one roadmap for all
+panes. Actions use the typed `Mutation` constructors and reload under the lock.
+Building the TUI with `--no-default-features` selects the Python CLI fallback.
+
+The development `tidetable` binary runs the local parity cases with explicit
+file paths and `--local`. Its release report is read-only. The installed CLI
+and TKRun still use Python.
+
+The default `hub` feature builds the Axum server and the remote CLI adapter.
+`hub.rs` handles the HTTP boundary. Blocking requests use Tokio's blocking
+pool. `mutations/hub.rs` checks the event base under the write lock and
+calls the same transition functions as local commands. SQLite stores sessions,
+memberships and hashed credentials. The stream resumes from per-project byte
+offsets and checks live access on each poll. The optional projection accepts
+a caller-owned PostgreSQL or SQLite connection. The TUI disables the core's
+hub feature because it already has its own HTTP adapter.
+
+`tests/parity/hub.py` compares all project, stream and administrative routes
+and runs the remote client suite with both executables against the Rust hub.
+See the [parity guide](../tests/parity/README.md).
+
 **Goal:** move the TideTable core (todo model, scheduling, claims, validation)
 into Rust so `tidetable-tui` and embedders like Oarlock stop needing a Python
 install, without changing what TKRun sees.
@@ -36,8 +68,8 @@ imports core logic; it imports `jsonio._pid_alive` and three constants from
 `runs.py` (`RUN_DIR_NAME`, `LEGACY_RUN_DIR_NAME`, `control_dir`), and the rest
 is `subprocess`, `git`, `ctypes` and threads.
 
-That means the port boundary is a process boundary that already exists. When a
-Rust binary lands, `tk()` changes one line:
+When the Rust binary supports both modes and passes the parity gate, the
+planned change to `tk()` is one line:
 
 ```python
 return run_proc([self.tt_exe, *head, *args], self.root, env=env)
@@ -468,7 +500,7 @@ append-only and never rewritten. `history` replays it.
 The hub is stricter (`jsonio.commit`): event first, then the todo file, and if the
 second fails the log is truncated back. It ignores `TIDETABLE_EVENTS=0`, because the
 stale-write check counts lines. Both paths start a new line if the last one is torn.
-The crate has `append_event` only; `commit` and the conflict list come with the hub port.
+The Rust hub also rolls back failed saves and records stale requests in the conflict log.
 
 ---
 
@@ -525,6 +557,12 @@ not.
 
 ## 8. Parity testing
 
+With the Python package installed, set `TIDETABLE_PYTHON` to its interpreter
+and run `cargo test --locked --test golden` in `crates/tidetable-core`. Cargo
+supplies the absolute path of the executable it built. The core CI job runs
+this test on Windows and Linux. See [the fixture guide](../tests/parity/README.md)
+for comparison rules and deliberate updates.
+
 The port is only safe if a test can prove it. The method:
 
 1. **Golden fixtures.** For each command, capture `(argv, todo file, env)` and
@@ -541,6 +579,20 @@ The port is only safe if a test can prove it. The method:
    they need fixtures as much as the happy paths.
 5. **Concurrency fixture.** Two `start` calls racing the same task; exactly one
    wins, the other exits 1. This is the lock test and it must be run on Windows.
+
+`crates/tidetable-core/tests/parity.rs` does steps 2 to 4 for the read commands, on named
+states and on random roadmaps. It compares the full sidebar JSON at 80×40,
+37×28 and 20×10. `tests/render.rs` checks the terminal section order, line
+widths, run banners, path privacy and Markdown structure.
+`tests/config_validation.rs` compares validation diagnostics,
+agent commands and saved configuration with Python. `tests/mutations.rs` runs the same
+sequence of local commands in both languages and checks stdout, exit status,
+saved JSON and event lines after each step, normalizing clock values. It also
+races two owners for a single task. Install the Python package with
+its dependencies before running parity tests. `tests/lock.rs` does step 5 for the lock itself.
+
+Known difference: the crate skips what Python crashes on, such as a task without an `id` or
+a lease time without a zone (read as UTC). `validate` is what reports those files.
 
 Until step 5 passes on Windows, `tk()` must not be switched.
 

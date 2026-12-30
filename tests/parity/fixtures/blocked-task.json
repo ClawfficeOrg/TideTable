@@ -1,0 +1,123 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "pending"
+          },
+          {
+            "id": "1.0.2",
+            "title": "Test",
+            "status": "pending",
+            "prerequisites": [
+              "1.0.1"
+            ]
+          },
+          {
+            "id": "1.0.3",
+            "title": "Ship",
+            "status": "pending",
+            "prerequisites": [
+              "1.0.2"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "ready",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"ready\": [\n    {\n      \"id\": \"1.0.1\",\n      \"title\": \"Build\",\n      \"status\": \"pending\",\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-sonnet-5\",\n      \"agent\": \"mid_dev_agent\",\n      \"agent_derived\": true\n    }\n  ],\n  \"disjoint\": false,\n  \"deferred\": [],\n  \"conflicts\": [],\n  \"in_progress\": [],\n  \"blocked\": [\n    {\n      \"id\": \"1.0.2\",\n      \"title\": \"Test\",\n      \"blocked_by\": [\n        \"task 1.0.1\"\n      ]\n    },\n    {\n      \"id\": \"1.0.3\",\n      \"title\": \"Ship\",\n      \"blocked_by\": [\n        \"task 1.0.2\"\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.2"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.2 is blocked by: task 1.0.1\nFinish those first, or pass --force to override.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "done",
+        "todo.json",
+        "1.0.2"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.2 has unmet prerequisites: task 1.0.1\nPass --force to mark it done anyway.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-defer",
+        "todo.json",
+        "1.0.2"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.2 has unmet prerequisites: task 1.0.1\nPass --force to defer it anyway.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "done",
+        "todo.json",
+        "1.0.2",
+        "--force"
+      ],
+      "exit": 0,
+      "stdout": "Warning: unmet prerequisites: task 1.0.1 (forced)\n✓ Task 1.0.2 marked as done.\n\nUnblocked tasks:\n  → 1.0.3 — Ship\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "done",
+        "todo.json",
+        "1.0.1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"task\": \"1.0.1\",\n  \"unblocked\": [\n    {\n      \"id\": \"1.0.2\",\n      \"title\": \"Test\"\n    }\n  ],\n  \"changelog_filed_under\": null,\n  \"phase\": \"1.0\",\n  \"phase_complete\": false,\n  \"release_ready\": false,\n  \"release\": null\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "deps",
+        "todo.json",
+        "1.0.2",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"id\": \"1.0.2\",\n  \"title\": \"Test\",\n  \"status\": \"pending\",\n  \"phase\": \"1.0\",\n  \"prerequisites\": [\n    {\n      \"id\": \"1.0.1\",\n      \"status\": \"pending\"\n    }\n  ],\n  \"phase_prerequisites\": [],\n  \"unblocks\": [\n    {\n      \"id\": \"1.0.3\",\n      \"title\": \"Ship\",\n      \"status\": \"pending\"\n    }\n  ],\n  \"blocked_by\": [\n    \"task 1.0.1\"\n  ]\n}\n"
+    }
+  ]
+}

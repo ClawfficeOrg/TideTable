@@ -155,6 +155,10 @@ together. `--task ID` narrows a run to named tasks. See
 
 ## Self-Hosting the Hub
 
+The [Rust development build](docs/integration-guide.md#serving-the-hub) can serve
+the same registry and accept the existing Python CLI and TUI clients. Run one
+hub per registry. The packaged launcher and Docker deployment still use Python.
+
 `tidetable serve` is the single-writer core API remote workers and the
 dashboard talk to. On the VPS it is one container, built from this repo:
 
@@ -314,12 +318,13 @@ checked at all.
 ## Terminal UI
 
 `tidetable tui` opens a ratatui front end (Now / Upcoming / Done / Review) for a todo file
-or a hub project. It is a separate binary, not part of the wheel, and it never writes a todo
-file: actions go through the CLI or the hub, and every action (start, done, defer, clear,
-reject) works in both modes.
+or a hub project. The separate `tidetable-tui` binary uses the Rust core for local files
+and runs without Python. The `tidetable tui` launcher still requires the Python package.
+Start, done, defer, clear and reject work in both local and hub modes.
 
 ```bash
 cargo build --release --manifest-path tui/Cargo.toml     # Rust 1.88+
+tui/target/release/tidetable-tui --local docs/todo.json
 tidetable tui [--mode auto|standard|side|bottom] [--tmux] [-- docs/todo.json --read-only]
 tidetable-tui --server https://hub.example myproj        # token from $TIDETABLE_TOKEN
 ```
@@ -425,7 +430,8 @@ TideTable/
 │   └── schema/
 │       └── todo-v1.schema.json # JSON Schema, shipped as package data
 ├── tui/                        # tidetable-tui, the terminal UI (Rust)
-├── crates/tidetable-core/      # Rust core, in progress; nothing uses it yet
+├── crates/tidetable-core/      # Rust core, CLI and Axum hub
+├── tests/parity/               # Python and Rust CLI fixtures and comparison rules
 ├── web/                        # Read-only dashboard (SvelteKit)
 ├── integrations/               # opencode, pi, paseo, openchamber, codex
 ├── deploy/                     # Hub registry and Postgres migrations

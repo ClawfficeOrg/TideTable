@@ -884,7 +884,7 @@
         {
           "id": "5.0.2",
           "title": "Scheduling, conflicts and the read commands",
-          "status": "pending",
+          "status": "done",
           "goal": "Port the pure logic from cli.py onto the core crate: iteration and id ordering, blockers_for, ready_tasks, in_progress_tasks, find_next with resume and disjoint, blocked_report, phase_is_complete, complete_phase_ids, norm_path, paths_conflict, overlapping_paths, disjoint_tasks. Then the commands that only read: ready, next, list, deps, parallel, history. Match the JSON shapes in docs/rust-port.md section 3 exactly, including the two traps: ready and next exit 1 when nothing is runnable, which means no work rather than broken; and task_summary overwrites a task own agent with the resolved tier and adds agent_derived. list trims its tasks to id, title and status while ready does not.",
           "touches": [
             "crates/tidetable-core/src"
@@ -900,12 +900,14 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-10-22T07:16:42Z",
-          "updated_at": "2026-10-22T07:16:42Z"
+          "updated_at": "2026-12-23T16:01:13Z",
+          "started_at": "2026-12-23T15:54:05Z",
+          "completed_at": "2026-12-23T16:01:13Z"
         },
         {
           "id": "5.0.3",
           "title": "Validation and agent tier resolution",
-          "status": "pending",
+          "status": "done",
           "goal": "Port validate and the agents commands. Semantic validation covers duplicate ids, unresolved prerequisites, cycles and prerequisites left cancelled or moved, with the same warning-versus-error split as semantic_errors. Schema validation uses the JSON Schema crate, which removes the jsonschema-not-installed warning path, but validate must still print the same two success lines. Port agents.resolve_tiers and resolve_task with the layering order and _sources provenance, plus agents show, providers, use, set, unset and path. Note that agents takes --todo rather than a positional path; keep that as documented in AGENTS.md rather than tidying it.",
           "touches": [
             "crates/tidetable-core/src"
@@ -921,12 +923,15 @@
           "complexity": "Medium",
           "agent": "mid_dev_agent",
           "created_at": "2026-10-22T07:16:51Z",
-          "updated_at": "2026-10-22T07:16:51Z"
+          "updated_at": "2026-12-30T08:41:10Z",
+          "started_at": "2026-12-30T01:13:25Z",
+          "changelog": "Ported validation and all six agents commands to tidetable-core, including setting provenance, locked edits and Python parity tests.",
+          "completed_at": "2026-12-30T08:41:10Z"
         },
         {
           "id": "5.0.4",
           "title": "Mutation commands and claim semantics",
-          "status": "pending",
+          "status": "done",
           "goal": "Port start, done, look-defer, look-queue, look-clear, reset and status, plus add and add-phase, under the lock. This is the slice TKRun depends on, so the semantics are the contract: start re-run by the same owner returns 0 with refreshed true; start refuses a live lease held by another owner; done on an already-done task returns 0; done and start refuse unmet prerequisites without --force; look-defer releases the claim and counts as done for dependencies. Keep the refusal wording from docs/rust-port.md byte-identical, including that start says blocked by where done says has unmet prerequisites, because TKRun writes both into .tkrun/log.md. Keep the mutation output lines too, notably the look-defer success line.",
           "touches": [
             "crates/tidetable-core/src"
@@ -942,12 +947,15 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-10-22T07:16:57Z",
-          "updated_at": "2026-10-22T07:16:57Z"
+          "updated_at": "2026-12-30T09:27:03Z",
+          "started_at": "2026-12-30T09:20:15Z",
+          "changelog": "Ported local claims, task transitions, human review and task and phase creation to Rust with Python parity and concurrent claim tests.",
+          "completed_at": "2026-12-30T09:27:03Z"
         },
         {
           "id": "5.0.5",
           "title": "Sidebar payload, convert and human renderers",
-          "status": "pending",
+          "status": "done",
           "goal": "Port sidebar.sidebar_payload and the budget algorithm, and convert. The sidebar JSON payload is the only thing harnesses consume, so it must match exactly: every plugin calls sidebar <todo> --json --width <w> --height <h> and renders the text itself. The human text of sidebar and the markdown of convert need structural parity only: keep the section set and the width budget that tests/test_sidebar.py asserts, and keep convert section headings and the per-phase per-task structure so generated docs do not churn in diffs. Do not assert byte equality on either.",
           "touches": [
             "crates/tidetable-core/src"
@@ -963,12 +971,15 @@
           "complexity": "Medium",
           "agent": "mid_dev_agent",
           "created_at": "2026-10-22T07:17:06Z",
-          "updated_at": "2026-10-22T07:17:06Z"
+          "updated_at": "2026-12-30T10:15:06Z",
+          "started_at": "2026-12-30T10:08:34Z",
+          "changelog": "Ported the budgeted sidebar, local TKRun state and Markdown export to Rust with JSON parity and rendering tests.",
+          "completed_at": "2026-12-30T10:15:06Z"
         },
         {
           "id": "5.0.6",
           "title": "Parity harness with golden fixtures",
-          "status": "pending",
+          "status": "done",
           "goal": "Build tests/parity: for each command capture argv, a fixture todo file and the environment, then run both the Python CLI and the Rust binary against a temp copy and compare by the tiers in docs/rust-port.md section 10. Byte-identical for JSON, refusal text and exit codes; structural for sidebar and convert text. One fixture per state: empty, all done, one ready, blocked by a task, blocked by a phase, in progress held by another owner, expired lease, needs_human_look queued, cancelled prerequisite, cycle, duplicate id, missing required field. Refusals need fixtures as much as happy paths. Include the concurrency fixture: two start calls racing one task, exactly one wins, the other exits 1, and it must run on Windows. This suite is the gate for switching tk().",
           "touches": [
             "tests/parity",
@@ -986,12 +997,15 @@
           "complexity": "Medium",
           "agent": "mid_dev_agent",
           "created_at": "2026-10-22T07:17:19Z",
-          "updated_at": "2026-10-22T07:17:19Z"
+          "updated_at": "2026-12-30T12:26:01Z",
+          "started_at": "2026-12-30T12:14:43Z",
+          "changelog": "Added the local Rust executable and a golden parity gate covering 90 command cases, 13 roadmap states and three cross-process claim races.",
+          "completed_at": "2026-12-30T12:26:01Z"
         },
         {
           "id": "5.0.7",
           "title": "TUI reads the core in process",
-          "status": "pending",
+          "status": "done",
           "goal": "Replace the subprocess in tui/src/source.rs with calls to tidetable-core so the Rust TUI no longer needs a Python install. Keep the Http trait and the hub source as they are. The CliRunner stays behind a feature or a test-only path, because tests inject a fake runner and the binary must still be able to fall back while the port is in progress. The pane behaviour must not change: same refresh cadence, same unavailable line, same read-only behaviour.",
           "touches": [
             "tui/src",
@@ -1008,12 +1022,15 @@
           "complexity": "Medium",
           "agent": "mid_dev_agent",
           "created_at": "2026-10-22T07:17:29Z",
-          "updated_at": "2026-10-22T07:17:29Z"
+          "updated_at": "2026-12-30T12:49:17Z",
+          "started_at": "2026-12-30T12:42:01Z",
+          "changelog": "The standalone TUI now reads local roadmaps and performs all five actions through tidetable-core without Python. The CLI fallback remains available with --no-default-features.",
+          "completed_at": "2026-12-30T12:49:17Z"
         },
         {
           "id": "5.0.8",
           "title": "Hub server on the Rust core",
-          "status": "pending",
+          "status": "done",
           "goal": "Port serve to axum on tidetable-core: the route table from remote.ROUTES, token and slug scoping, sessions and the projection and live stream. Keep the API contract the same so tidetable --server URL keeps working unchanged, and keep the single-writer rule: the server owns writes, clients read. This matters here because TIDETABLE_SERVER is set on this machine, so hub mode is the normal path rather than an edge case. Commands with no route must still refuse as local-only, matching remote.LOCAL_ONLY.",
           "touches": [
             "crates/tidetable-core/src",
@@ -1030,7 +1047,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-10-22T07:17:42Z",
-          "updated_at": "2026-10-22T07:17:42Z"
+          "updated_at": "2026-12-30T13:55:33Z",
+          "started_at": "2026-12-30T13:35:51Z",
+          "changelog": "Added the Rust Axum hub and remote CLI with scoped credentials, sessions, event streaming, stale-write protection and SQLite/PostgreSQL projection. Verified all 29 routes and TUI hub actions on loopback.",
+          "completed_at": "2026-12-30T13:55:33Z"
         },
         {
           "id": "5.0.9",
