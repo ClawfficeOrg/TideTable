@@ -31,7 +31,8 @@ tidetable/remote.py                 `--server` client: argv -> hub HTTP route, n
 tidetable/tui.py                    `tidetable tui`: finds tidetable-tui, builds the (tmux) command line, no logic
 tui/                                tidetable-tui, the ratatui front end (Rust, not in the wheel; `cd tui && cargo test`)
 tidetable/jsonio.py                 Atomic writes, the file lock, the event log
-crates/tidetable-core/              Rust core in progress (docs/rust-port.md): model, storage, lock; nothing uses it yet
+crates/tidetable-core/              Rust core, development CLI and Axum hub (docs/rust-port.md)
+tests/parity/                       Golden fixtures for the Python and Rust executables
 tidetable/__main__.py               python -m tidetable
 taskerkeeper/                          Pre-0.9 name: aliases every tidetable module, no logic
 tidetable/schema/todo-v1.schema.json  JSON Schema (draft 2020-12), package data
@@ -54,7 +55,8 @@ tidetable agents show                    # resolved tier -> provider/model
 tidetable validate examples/simple-project.json
 pip install .                               # non-editable install must keep working
 (cd tui && cargo test && cargo clippy --all-targets -- -D warnings)   # when tui/ changed
-(cd crates/tidetable-core && TIDETABLE_PYTHON=python cargo test && cargo clippy --all-targets -- -D warnings)   # when crates/ or jsonio.py changed
+(cd tui && cargo test --no-default-features && cargo clippy --no-default-features --all-targets -- -D warnings)
+(cd crates/tidetable-core && TIDETABLE_PYTHON=python cargo test && cargo clippy --all-targets -- -D warnings)   # when crates/, jsonio.py, agents.py or cli.py changed
 (cd web && npm ci && npm run build && npx svelte-check)               # when web/ changed
 ```
 
@@ -90,7 +92,11 @@ exists, and `import taskerkeeper` aliases the same module objects. New code
 uses the new names; do not add logic to the `taskerkeeper/` shim package, and
 do not remove a fallback without a changelog line.
 
-**One implementation of the DAG logic.** It lives in `tidetable/cli.py`.
+**One implementation of the DAG logic, plus its port.** It lives in `tidetable/cli.py`.
+The one permitted copy is `crates/tidetable-core`, which is to replace it (phase 5.0, see
+`docs/rust-port.md`). Until then `cli.py` decides: change it first, port the change to the
+crate in the same commit, and run `cargo test` there with `TIDETABLE_PYTHON` set.
+`tests/parity.rs` runs both on the same files and fails when an answer differs.
 `ralph/ralph-json.sh`, `scripts/tidetable.py` and the `taskerkeeper/` package are forwarding shims and
 must stay that way. A second implementation in bash/jq existed once, drifted
 from the Python within a single release, and disagreed about task ordering and
@@ -165,6 +171,10 @@ events, so `serve.py` saves only through `_commit` (`jsonio.commit`): todo file 
 event together, or neither and a 503. Never call `save_todo` or `record_event`
 there. Handlers may raise; `_Handler._handle` turns it into a JSON answer.
 
+The Rust port follows the same boundary. Keep `hub/remote.rs` a transport
+adapter and route hub mutations through `mutations/hub.rs`. Update
+`tests/parity/hub.py` when changing either server's routes.
+
 **Writes are locked and atomic.** Mutating commands go through
 `with FileLock(path):`, reload inside the lock, and save via `write_json`, which
 writes a temp file and renames. Both live in `tidetable/jsonio.py`. Parallel
@@ -236,8 +246,9 @@ not exist. If you add, rename, or remove a command, update `README.md`,
 `skills/tidetable/SKILL.md`, `docs/integration-guide.md`, and `CHANGELOG.md`
 in the same change.
 
-**The TUI never writes a todo file.** `tui/` reads through the `tidetable` CLI (local) or the
-hub (`--server`) and acts through the same two doors; the only file it writes is the
+**The TUI never writes a todo file directly.** `tui/` delegates reads and actions to
+`tidetable-core` locally, the `tidetable --local` CLI with `--no-default-features`, or the
+hub with `--server`. The only file the UI writes itself is the
 review-tick sidecar, and not under `--read-only`. A hub token is checked for header-safe
 characters before use, because ureq's header error quotes the header. Every action has a hub route: start, done, look-defer, look-clear
 (handled by `handle_post`, never by a second DAG implementation). Hub mode resolves the

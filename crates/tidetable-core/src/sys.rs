@@ -6,6 +6,20 @@ use std::path::Path;
 
 pub use imp::*;
 
+pub fn display_path(path: &Path) -> std::path::PathBuf {
+    // canonicalize uses a verbatim prefix on Windows, unlike pathlib.resolve().
+    #[cfg(windows)]
+    if let Some(s) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        if let Some(unc) = s.strip_prefix(r"UNC\") {
+            return format!(r"\\{unc}").into();
+        }
+        if s.as_bytes().get(1) == Some(&b':') {
+            return s.into();
+        }
+    }
+    path.to_path_buf()
+}
+
 /// Whether the file at `path` is the one `file` has open.
 pub fn same_file(file: &File, path: &Path) -> bool {
     match (identity(file), open_for_identity(path)) {
@@ -33,7 +47,7 @@ mod imp {
         ComputerNamePhysicalDnsHostname, GetComputerNameExW,
     };
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
     /// Refused because someone else has the file open or is deleting it. Usually passes.
@@ -62,6 +76,26 @@ mod imp {
             let ok = GetExitCodeProcess(handle, &mut code);
             CloseHandle(handle);
             (ok != 0).then_some(code == STILL_ACTIVE as u32)
+        }
+    }
+
+    /// Compare only with tokens written by jsonio._pid_start on this machine.
+    pub fn pid_start(pid: i64) -> Option<String> {
+        use windows_sys::Win32::Foundation::FILETIME;
+        let pid = u32::try_from(pid).ok().filter(|p| *p > 0)?;
+        // SAFETY: all four output buffers live through the call, and the query-only
+        // handle is closed on both success and failure.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+            let ok = GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user);
+            CloseHandle(handle);
+            let ticks =
+                (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+            (ok != 0).then(|| format!("nt:{ticks}"))
         }
     }
 
@@ -132,6 +166,35 @@ mod imp {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
     use std::path::PathBuf;
+
+    pub fn pid_start(pid: i64) -> Option<String> {
+        let pid = libc::pid_t::try_from(pid).ok().filter(|p| *p > 0)?;
+        if let (Ok(stat), Ok(boot)) = (
+            fs::read(format!("/proc/{pid}/stat")),
+            fs::read_to_string("/proc/sys/kernel/random/boot_id"),
+        ) {
+            // Field 2 (the name) may itself contain spaces and parentheses.
+            let stat = String::from_utf8_lossy(&stat);
+            if let Some(start) = stat
+                .rsplit_once(')')
+                .and_then(|(_, s)| s.split_whitespace().nth(19))
+            {
+                return Some(format!("linux:{}:{start}", boot.trim()));
+            }
+        }
+        // Non-procfs systems use the same UTC ps token as the Python runner.
+        let out = std::process::Command::new("ps")
+            .args(["-o", "lstart=", "-p", &pid.to_string()])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .output()
+            .ok()?;
+        let stamp = String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        (out.status.success() && !stamp.is_empty()).then(|| format!("ps:{stamp}"))
+    }
 
     /// Only Windows refuses a rename or an unlink because a file is open.
     pub fn is_sharing_refusal(_: &io::Error) -> bool {

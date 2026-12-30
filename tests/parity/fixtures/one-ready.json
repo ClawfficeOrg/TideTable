@@ -1,0 +1,395 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "pending",
+            "goal": "Build a CLI",
+            "success": [
+              "Run it"
+            ],
+            "touches": [
+              "src/main.rs"
+            ],
+            "tests": "cargo test",
+            "complexity": "Medium",
+            "parallel_group": "build",
+            "estimate_minutes": 90
+          }
+        ],
+        "release": {
+          "version": "v1.0.0",
+          "tag_on_complete": true,
+          "release_notes": "First release",
+          "changelog_entries": [
+            "Initial work"
+          ]
+        }
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "ready",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"ready\": [\n    {\n      \"id\": \"1.0.1\",\n      \"title\": \"Build\",\n      \"status\": \"pending\",\n      \"goal\": \"Build a CLI\",\n      \"touches\": [\n        \"src/main.rs\"\n      ],\n      \"success\": [\n        \"Run it\"\n      ],\n      \"tests\": \"cargo test\",\n      \"parallel_group\": \"build\",\n      \"estimate_minutes\": 90,\n      \"complexity\": \"Medium\",\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-sonnet-5\",\n      \"agent\": \"mid_dev_agent\",\n      \"agent_derived\": true\n    }\n  ],\n  \"disjoint\": false,\n  \"deferred\": [],\n  \"conflicts\": [],\n  \"in_progress\": [],\n  \"blocked\": []\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "next",
+        "todo.json",
+        "--json",
+        "--no-resume"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"task\": {\n    \"id\": \"1.0.1\",\n    \"title\": \"Build\",\n    \"status\": \"pending\",\n    \"goal\": \"Build a CLI\",\n    \"touches\": [\n      \"src/main.rs\"\n    ],\n    \"success\": [\n      \"Run it\"\n    ],\n    \"tests\": \"cargo test\",\n    \"parallel_group\": \"build\",\n    \"estimate_minutes\": 90,\n    \"complexity\": \"Medium\",\n    \"provider\": \"anthropic\",\n    \"model\": \"claude-sonnet-5\",\n    \"agent\": \"mid_dev_agent\",\n    \"agent_derived\": true\n  },\n  \"resumed\": false\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "list",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"phases\": [\n    {\n      \"id\": \"1.0\",\n      \"title\": \"Foundation\",\n      \"complete\": false,\n      \"tasks\": [\n        {\n          \"id\": \"1.0.1\",\n          \"title\": \"Build\",\n          \"status\": \"pending\",\n          \"estimate_minutes\": 90\n        }\n      ]\n    }\n  ],\n  \"summary\": {\n    \"pending\": 1,\n    \"in_progress\": 0,\n    \"done\": 0,\n    \"needs_human_look\": 0,\n    \"cancelled\": 0,\n    \"moved\": 0\n  }\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "parallel",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"build\": [\n    {\n      \"id\": \"1.0.1\",\n      \"title\": \"Build\",\n      \"status\": \"pending\",\n      \"goal\": \"Build a CLI\",\n      \"touches\": [\n        \"src/main.rs\"\n      ],\n      \"success\": [\n        \"Run it\"\n      ],\n      \"tests\": \"cargo test\",\n      \"parallel_group\": \"build\",\n      \"estimate_minutes\": 90,\n      \"complexity\": \"Medium\",\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-sonnet-5\",\n      \"agent\": \"mid_dev_agent\",\n      \"agent_derived\": true,\n      \"ready\": true\n    }\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "deps",
+        "todo.json",
+        "1.0.1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"id\": \"1.0.1\",\n  \"title\": \"Build\",\n  \"status\": \"pending\",\n  \"phase\": \"1.0\",\n  \"prerequisites\": [],\n  \"phase_prerequisites\": [],\n  \"unblocks\": [],\n  \"blocked_by\": []\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "deps",
+        "todo.json",
+        "9.9.9",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"error\": \"task 9.9.9 not found\"\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"task\": \"1.0.1\",\n  \"owner\": \"worker\",\n  \"lease_expires_at\": \"<lease_expires_at>\",\n  \"refreshed\": false,\n  \"stolen_from\": null\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1",
+        "--lease",
+        "15"
+      ],
+      "exit": 0,
+      "stdout": "► Task 1.0.1 started by worker, lease to <lease_expires_at>.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "done",
+        "todo.json",
+        "1.0.1",
+        "--changelog",
+        "Built"
+      ],
+      "exit": 0,
+      "stdout": "✓ Task 1.0.1 marked as done.\n  Changelog entry filed under phase 1.0.\n\nPhase 1.0 is complete.\n  Release v1.0.0 is ready to tag:\n    tidetable release todo.json 1.0 --tag\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "done",
+        "todo.json",
+        "1.0.1",
+        "--json",
+        "--changelog",
+        "Built"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"task\": \"1.0.1\",\n  \"unblocked\": [],\n  \"changelog_filed_under\": \"1.0\",\n  \"phase\": \"1.0\",\n  \"phase_complete\": true,\n  \"release_ready\": true,\n  \"release\": {\n    \"phase\": \"1.0\",\n    \"version\": \"v1.0.0\",\n    \"tag_on_complete\": true,\n    \"release_notes\": \"First release\",\n    \"changelog_entries\": [\n      \"Initial work\",\n      \"Built\"\n    ],\n    \"complete\": true\n  }\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "release",
+        "todo.json",
+        "1.0",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"phase\": \"1.0\",\n  \"version\": \"v1.0.0\",\n  \"tag_on_complete\": true,\n  \"release_notes\": \"First release\",\n  \"changelog_entries\": [\n    \"Initial work\"\n  ],\n  \"complete\": false,\n  \"tag_command\": [\n    \"git\",\n    \"-C\",\n    \"<root>\",\n    \"tag\",\n    \"-a\",\n    \"-m\",\n    \"<message>\",\n    \"--\",\n    \"v1.0.0\"\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "reset",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "· Task 1.0.1 reset to pending (was pending).\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-defer",
+        "todo.json",
+        "1.0.1",
+        "--note",
+        "Inspect"
+      ],
+      "exit": 0,
+      "stdout": "◐ Task 1.0.1 queued for a human look (was pending).\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-clear",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is pending, not needs_human_look\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "status",
+        "todo.json",
+        "1.0.1",
+        "cancelled"
+      ],
+      "exit": 0,
+      "stdout": "✗ Task 1.0.1: pending → cancelled\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "status",
+        "todo.json",
+        "1.0.1",
+        "moved"
+      ],
+      "exit": 1,
+      "stdout": "Error: --moved-to is required when setting status to moved\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "status",
+        "todo.json",
+        "1.0.1",
+        "pending"
+      ],
+      "exit": 2,
+      "stdout": ""
+    },
+    {
+      "argv": [
+        "--local",
+        "add",
+        "todo.json",
+        "--phase",
+        "1.0",
+        "--title",
+        "More",
+        "--prereq",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "✓ Added task 1.0.2 — More (tier mid_dev_agent from complexity Medium)\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "history",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"path\": \"todo.json.events.jsonl\",\n  \"events\": [\n    {\n      \"at\": \"2020-01-01T00:00:00Z\",\n      \"event\": \"reset\",\n      \"task\": \"1.0.1\",\n      \"owner\": \"old\",\n      \"from\": \"in_progress\",\n      \"to\": \"pending\"\n    }\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "conflicts",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"path\": \"todo.json.conflicts.jsonl\",\n  \"conflicts\": []\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "agents",
+        "show",
+        "--json",
+        "--todo",
+        "todo.json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"provider\": \"anthropic\",\n  \"provider_source\": \"built-in\",\n  \"tiers\": {\n    \"basic_dev_agent\": {\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-haiku-4-5\",\n      \"_sources\": {\n        \"provider\": \"built-in\",\n        \"model\": \"built-in\"\n      }\n    },\n    \"mid_dev_agent\": {\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-sonnet-5\",\n      \"_sources\": {\n        \"provider\": \"built-in\",\n        \"model\": \"built-in\"\n      }\n    },\n    \"pro_dev_agent\": {\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-opus-5\",\n      \"_sources\": {\n        \"provider\": \"built-in\",\n        \"model\": \"built-in\"\n      }\n    },\n    \"flagship\": {\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-fable-5-1\",\n      \"_sources\": {\n        \"provider\": \"built-in\",\n        \"model\": \"built-in\"\n      }\n    }\n  },\n  \"overrides\": []\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "agents",
+        "providers",
+        "--json",
+        "--todo",
+        "todo.json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"active\": \"anthropic\",\n  \"presets\": {\n    \"anthropic\": {\n      \"basic_dev_agent\": {\n        \"provider\": \"anthropic\",\n        \"model\": \"claude-haiku-4-5\"\n      },\n      \"mid_dev_agent\": {\n        \"provider\": \"anthropic\",\n        \"model\": \"claude-sonnet-5\"\n      },\n      \"pro_dev_agent\": {\n        \"provider\": \"anthropic\",\n        \"model\": \"claude-opus-5\"\n      },\n      \"flagship\": {\n        \"provider\": \"anthropic\",\n        \"model\": \"claude-fable-5-1\"\n      }\n    },\n    \"opencode-go\": {\n      \"basic_dev_agent\": {\n        \"provider\": \"opencode-go\",\n        \"model\": \"glm-5.3-flash\"\n      },\n      \"mid_dev_agent\": {\n        \"provider\": \"opencode-go\",\n        \"model\": \"glm-5.3-flash\"\n      },\n      \"pro_dev_agent\": {\n        \"provider\": \"opencode-go\",\n        \"model\": \"deepseek-v4-pro\"\n      },\n      \"flagship\": {\n        \"provider\": \"opencode-go\",\n        \"model\": \"qwen3.8-max\"\n      }\n    }\n  }\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "agents",
+        "path",
+        "--scope",
+        "todo",
+        "--todo",
+        "todo.json"
+      ],
+      "exit": 0,
+      "stdout": "todo.json\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "agents",
+        "use",
+        "opencode-go",
+        "--scope",
+        "todo",
+        "--todo",
+        "todo.json"
+      ],
+      "exit": 0,
+      "stdout": "✓ todo scope now uses the opencode-go preset\n    basic_dev_agent    glm-5.3-flash\n    flagship           qwen3.8-max\n    mid_dev_agent      glm-5.3-flash\n    pro_dev_agent      deepseek-v4-pro\n  todo.json\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "agents",
+        "set",
+        "mid_dev_agent",
+        "--scope",
+        "todo",
+        "--model",
+        "custom",
+        "--todo",
+        "todo.json"
+      ],
+      "exit": 0,
+      "stdout": "✓ mid_dev_agent: model=custom (todo scope)\n  todo.json\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "agents",
+        "unset",
+        "mid_dev_agent",
+        "--scope",
+        "todo",
+        "--todo",
+        "todo.json"
+      ],
+      "exit": 1,
+      "stdout": "Nothing to remove: mid_dev_agent is not set in the todo scope\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "convert",
+        "todo.json"
+      ],
+      "exit": 0,
+      "stdout": "# Fixture — v1 (1.0.0)\n\nLocal parity test\n\n## Phase 1.0 — Foundation\n\nBuild a CLI\n\nShips as **v1.0.0**\n\n- [ ] **1.0.1** Build (pending)\n  - Goal: Build a CLI\n  - Schedule: 1h 30m\n  - Touches: src/main.rs\n  - Success: Run it\n  - Tests: cargo test\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "sidebar",
+        "todo.json",
+        "--width",
+        "40",
+        "--height",
+        "10"
+      ],
+      "exit": 0,
+      "stdout": "TideTable\n════════════════════════════════════════\nCurrent\n────────────────────────────────────────\n  (none)\nConcurrent (safe to fan out)\n────────────────────────────────────────\n  · 1.0.1 — Build\n  Build a CLI\n  touches: main.rs\nUpcoming\n────────────────────────────────────────\n  (none)\nPhase 1.0: Foundation\n────────────────────────────────────────\n  [·] 1.0.1 — Build\nOverall\n────────────────────────────────────────\n  Phase 1.0: 0/1 done\n"
+    }
+  ],
+  "race": [
+    "--local",
+    "start",
+    "todo.json",
+    "1.0.1",
+    "--owner"
+  ],
+  "events": [
+    {
+      "at": "2020-01-01T00:00:00Z",
+      "event": "reset",
+      "task": "1.0.1",
+      "owner": "old",
+      "from": "in_progress",
+      "to": "pending"
+    }
+  ]
+}

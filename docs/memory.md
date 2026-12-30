@@ -25,7 +25,7 @@ tidetable/serve.py                    Single-writer HTTP API (`serve`)
 tidetable/remote.py                   `--server` client for it
 tidetable/mint.py, register.py        `mint-token`, `register-project`
 tidetable/tui.py                      `tidetable tui`: launches the binary
-crates/tidetable-core/                Rust core in progress; nothing uses it yet
+crates/tidetable-core/                Rust core, development CLI and Axum hub
 tui/                                  tidetable-tui, the terminal UI (Rust)
 tidetable/projector.py                Projection + presence for the hub
 tidetable/sessions.py                 Session/token handling for the hub
@@ -107,8 +107,13 @@ pyproject.toml                           setuptools packaging, console script
   writes are refused against a `base` and listed by `conflicts`; `edit` changes a
   task's plan fields; a Codex side panel; and the fixes from
   `docs/fable_52_review.md`, all closed.
-- Unreleased: phase 5.0 (Rust core) has its first task, `crates/tidetable-core` with the
-  model, storage and lock. Phase 6.0 (multi-user hub) has not been started.
+- Unreleased: the first eight tasks of phase 5.0 cover the model, storage, lock,
+  scheduling, JSON reads, validation, agent configuration, claims, status changes,
+  human review, task and phase creation, sidebar rendering, local run discovery
+  and Markdown export in `crates/tidetable-core`. The TUI now uses the core locally
+  by default. The Rust development binary also serves the hub and supports
+  remote commands. `tests/parity` compares both implementations on temporary
+  files and loopback servers.
 - The repo's `docs/todo.json` and the hub's `tidetable` project are two copies that
   do not sync. Make a status change in both.
 - Tests are stdlib `unittest`, run on Linux and Windows in CI against a

@@ -64,6 +64,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+      - run: cargo test --locked --no-default-features
 
   core:
     strategy:
@@ -77,17 +79,23 @@ jobs:
         shell: bash
     env:
       RUSTUP_TOOLCHAIN: "1.100.1"
-      # Turns on the test where Python and Rust share one lock.
+      # Enables the shared lock tests and Python command parity checks.
       TIDETABLE_PYTHON: python
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      # validate must run with the schema validator installed on both sides.
+      - run: python -m pip install ../..
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Exercise the TUI against the Rust hub
+        run: |
+          export TIDETABLE_TEST_HUB_BIN="$(python -c 'from pathlib import Path; import sys; print(Path("target/debug/tidetable" + (".exe" if sys.platform == "win32" else "")).resolve())')"
+          cargo test --manifest-path ../../tui/Cargo.toml --locked --test hub
 
   web:
     runs-on: ubuntu-latest

@@ -1,0 +1,88 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "in_progress",
+            "claimed_by": "other",
+            "claimed_at": "2020-01-01T00:00:00Z",
+            "lease_expires_at": "2020-01-01T01:00:00Z"
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "! Reclaimed 1.0.1 from other — their lease had expired.\n► Task 1.0.1 started by worker, lease to <lease_expires_at>.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"task\": \"1.0.1\",\n  \"owner\": \"worker\",\n  \"lease_expires_at\": \"<lease_expires_at>\",\n  \"refreshed\": false,\n  \"stolen_from\": \"other\"\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "next",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"task\": {\n    \"id\": \"1.0.1\",\n    \"title\": \"Build\",\n    \"status\": \"in_progress\",\n    \"claimed_by\": \"other\",\n    \"claimed_at\": \"2020-01-01T00:00:00Z\",\n    \"lease_expires_at\": \"2020-01-01T01:00:00Z\",\n    \"lease_expired\": true,\n    \"provider\": \"anthropic\",\n    \"model\": \"claude-sonnet-5\",\n    \"agent\": \"mid_dev_agent\",\n    \"agent_derived\": true\n  },\n  \"resumed\": true\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-defer",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "◐ Task 1.0.1 queued for a human look (was in_progress).\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "done",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "✓ Task 1.0.1 marked as done.\n\nPhase 1.0 is complete.\n"
+    }
+  ]
+}

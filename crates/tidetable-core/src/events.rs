@@ -53,10 +53,13 @@ pub fn append_event(todo: impl AsRef<Path>, event: &Map<String, Value>) {
 
 /// Every event, oldest first. Lines that do not parse are skipped, not fatal.
 pub fn read_events(todo: impl AsRef<Path>) -> Result<Vec<Map<String, Value>>> {
-    let path = events_path(todo);
-    let bytes = match fs::read(&path) {
+    read_lines(&events_path(todo))
+}
+
+pub(crate) fn read_lines(path: &Path) -> Result<Vec<Map<String, Value>>> {
+    let bytes = match fs::read(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        other => other.map_err(Error::io(&path))?,
+        other => other.map_err(Error::io(path))?,
     };
     Ok(bytes
         .split(|b| *b == b'\n')
@@ -66,7 +69,7 @@ pub fn read_events(todo: impl AsRef<Path>) -> Result<Vec<Map<String, Value>>> {
 }
 
 /// Append one line, all of it or none.
-fn append_line(path: &Path, entry: &Map<String, Value>) -> io::Result<()> {
+pub(crate) fn append_line(path: &Path, entry: &Map<String, Value>) -> io::Result<u64> {
     let mut line = to_line(entry)?;
     line.push(b'\n');
     create_parent(path)?;
@@ -85,7 +88,7 @@ fn append_line(path: &Path, entry: &Map<String, Value>) -> io::Result<()> {
             line.insert(0, b'\n');
         }
     }
-    file.write_all(&line).inspect_err(|_| {
+    file.write_all(&line).map(|_| size).inspect_err(|_| {
         // A second handle: on Windows an append handle may not truncate.
         if let Ok(f) = OpenOptions::new().write(true).open(path) {
             let _ = f.set_len(size);

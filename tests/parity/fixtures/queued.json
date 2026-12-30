@@ -1,0 +1,107 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "needs_human_look",
+            "human_look": "Check",
+            "success": [
+              "Tests pass"
+            ]
+          },
+          {
+            "id": "1.0.2",
+            "title": "Test",
+            "status": "pending",
+            "prerequisites": [
+              "1.0.1"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "look-queue",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"queue\": [\n    {\n      \"id\": \"1.0.1\",\n      \"title\": \"Build\",\n      \"phase\": \"1.0\",\n      \"note\": \"Check\",\n      \"goal\": \"\",\n      \"success\": [\n        \"Tests pass\"\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-queue",
+        "todo.json",
+        "-v"
+      ],
+      "exit": 0,
+      "stdout": "Needs a human look (1)\n==================================================\n  1.0.1 - Build\n      check: Check\n      [ ] Tests pass\n\n\nClear one: tidetable look-clear todo.json <id>\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-clear",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "✓ Task 1.0.1 cleared: done.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-clear",
+        "todo.json",
+        "1.0.1",
+        "--reject"
+      ],
+      "exit": 0,
+      "stdout": "· Task 1.0.1 cleared: pending.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is waiting for a human look. Use look-clear, or look-clear --reject to reopen it.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "ready",
+        "todo.json",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"ready\": [\n    {\n      \"id\": \"1.0.2\",\n      \"title\": \"Test\",\n      \"status\": \"pending\",\n      \"prerequisites\": [\n        \"1.0.1\"\n      ],\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-sonnet-5\",\n      \"agent\": \"mid_dev_agent\",\n      \"agent_derived\": true\n    }\n  ],\n  \"disjoint\": false,\n  \"deferred\": [],\n  \"conflicts\": [],\n  \"in_progress\": [],\n  \"blocked\": []\n}\n"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "pending"
+          },
+          {
+            "id": "1.0.1",
+            "title": "Duplicate",
+            "status": "pending"
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "validate",
+        "todo.json"
+      ],
+      "exit": 1,
+      "stdout": "✓ Schema: todo.json matches todo-v1.schema.json\n✗ duplicate task id: 1.0.1\n"
+    }
+  ]
+}

@@ -45,8 +45,13 @@ pub fn write_json<T: Serialize + ?Sized>(data: &T, path: impl AsRef<Path>) -> Re
         source,
     })?;
     text.push(b'\n');
+    write_text(target, text)
+}
+
+/// Preserve line endings and replace generated Markdown as atomically as JSON.
+pub(crate) fn write_text(target: &Path, mut text: Vec<u8>) -> Result<()> {
     if uses_crlf(target).unwrap_or(cfg!(windows)) {
-        // Every raw newline is layout: inside a string it would be escaped.
+        // Both serializers supply newline-terminated lines.
         text = text
             .split_inclusive(|b| *b == b'\n')
             .flat_map(|line| [&line[..line.len() - 1], b"\r\n"].concat())

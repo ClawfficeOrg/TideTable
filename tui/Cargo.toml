@@ -6,7 +6,12 @@ rust-version = "1.88"
 description = "Ratatui front end for TideTable todo files and hubs"
 publish = false
 
+[features]
+default = ["core"]
+core = ["dep:tidetable-core"]
+
 [dependencies]
+tidetable-core = { path = "../crates/tidetable-core", optional = true, default-features = false }
 ratatui = "0.30.2"
 crossterm = "0.29"
 serde_json = "1"

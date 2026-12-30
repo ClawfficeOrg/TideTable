@@ -1,0 +1,157 @@
+{
+  "env": {
+    "TIDETABLE_OWNER": "worker",
+    "TIDETABLE_LEASE_MINUTES": "60",
+    "TIDETABLE_EVENTS": "1"
+  },
+  "todo": {
+    "schema_version": "1.0.0",
+    "project": {
+      "name": "Fixture",
+      "description": "Local parity test",
+      "version": {
+        "milestone": "v1",
+        "release_version": "1.0.0"
+      }
+    },
+    "phases": [
+      {
+        "id": "1.0",
+        "title": "Foundation",
+        "goal": "Build a CLI",
+        "tasks": [
+          {
+            "id": "1.0.1",
+            "title": "Build",
+            "status": "in_progress",
+            "claimed_by": "other",
+            "claimed_at": "2020-01-01T00:00:00Z",
+            "lease_expires_at": "2999-01-01T00:00:00Z",
+            "touches": [
+              "src"
+            ]
+          },
+          {
+            "id": "1.0.2",
+            "title": "Test",
+            "status": "pending",
+            "touches": [
+              "src/main.rs"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is held by other until 2999-01-01T00:00:00Z.\nWait for the lease to lapse, or `reset` it if that agent is gone.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1",
+        "--force"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is held by other until 2999-01-01T00:00:00Z.\nWait for the lease to lapse, or `reset` it if that agent is gone.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "start",
+        "todo.json",
+        "1.0.1",
+        "--owner",
+        "other",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"task\": \"1.0.1\",\n  \"owner\": \"other\",\n  \"lease_expires_at\": \"<lease_expires_at>\",\n  \"refreshed\": true,\n  \"stolen_from\": null\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "done",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is held by other, not worker.\nPass --force to finish someone else's claim.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "look-defer",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is held by other until 2999-01-01T00:00:00Z, not worker.\nPass --force to defer someone else's claim.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "status",
+        "todo.json",
+        "1.0.1",
+        "cancelled"
+      ],
+      "exit": 1,
+      "stdout": "Error: task 1.0.1 is held by other until 2999-01-01T00:00:00Z, not worker.\nPass --force to retire someone else's claim.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "reset",
+        "todo.json",
+        "1.0.1"
+      ],
+      "exit": 0,
+      "stdout": "· Task 1.0.1 reset to pending (was in_progress), releasing other's claim.\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "ready",
+        "todo.json",
+        "--disjoint",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"ready\": [],\n  \"disjoint\": true,\n  \"deferred\": [\n    {\n      \"id\": \"1.0.2\",\n      \"title\": \"Test\",\n      \"conflicts_with\": [\n        \"1.0.1\"\n      ]\n    }\n  ],\n  \"conflicts\": [\n    {\n      \"a\": \"1.0.2\",\n      \"b\": \"1.0.1\",\n      \"paths\": [\n        \"src/main.rs ~ src\"\n      ]\n    }\n  ],\n  \"in_progress\": [\n    {\n      \"id\": \"1.0.1\",\n      \"title\": \"Build\",\n      \"status\": \"in_progress\",\n      \"touches\": [\n        \"src\"\n      ],\n      \"claimed_by\": \"other\",\n      \"claimed_at\": \"2020-01-01T00:00:00Z\",\n      \"lease_expires_at\": \"2999-01-01T00:00:00Z\",\n      \"lease_expired\": false,\n      \"provider\": \"anthropic\",\n      \"model\": \"claude-sonnet-5\",\n      \"agent\": \"mid_dev_agent\",\n      \"agent_derived\": true\n    }\n  ],\n  \"blocked\": []\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "next",
+        "todo.json",
+        "--disjoint",
+        "--json"
+      ],
+      "exit": 1,
+      "stdout": "{\n  \"task\": null,\n  \"blocked\": []\n}\n"
+    },
+    {
+      "argv": [
+        "--local",
+        "next",
+        "todo.json",
+        "--owner",
+        "other",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"task\": {\n    \"id\": \"1.0.1\",\n    \"title\": \"Build\",\n    \"status\": \"in_progress\",\n    \"touches\": [\n      \"src\"\n    ],\n    \"claimed_by\": \"other\",\n    \"claimed_at\": \"2020-01-01T00:00:00Z\",\n    \"lease_expires_at\": \"2999-01-01T00:00:00Z\",\n    \"lease_expired\": false,\n    \"provider\": \"anthropic\",\n    \"model\": \"claude-sonnet-5\",\n    \"agent\": \"mid_dev_agent\",\n    \"agent_derived\": true\n  },\n  \"resumed\": true\n}\n"
+    }
+  ]
+}

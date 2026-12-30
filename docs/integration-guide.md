@@ -1,5 +1,9 @@
 # TideTable Integration Guide
 
+The installed CLI and TKRun use Python. The Rust development binary identifies
+itself with `(rust)` in `--version`. It supports explicit local paths, the hub
+client and [serving the hub](#serving-the-hub).
+
 ## Remote machines (hub client)
 
 Point any machine at a `tidetable serve` hub; the todo file stays on the hub and
@@ -285,6 +289,24 @@ stale-write check counts them.
 
 ## Serving the Hub
 
+To test the Rust hub, use a separate registry and test credentials. Keep a
+single hub in charge of each set of files. From the repository root, set
+`TK_API_TOKEN` for legacy mode or supply an existing multi-user database and
+its configuration, then run the following in one terminal.
+
+```bash
+cargo build --release --locked --manifest-path crates/tidetable-core/Cargo.toml
+crates/tidetable-core/target/release/tidetable serve --registry deploy/registry.json --port 8471
+```
+
+Clients can use `tidetable --server http://127.0.0.1:8471 ready SLUG --json`
+or `tidetable-tui --server http://127.0.0.1:8471 SLUG` with a matching
+`TIDETABLE_TOKEN`. The Rust CLI also honors `TIDETABLE_SERVER` and `--local`.
+Use `--tokens-db` and `--sessions-db` for nondefault SQLite paths. Access
+grants live in `access.sqlite` beside the registry. The Rust library exposes
+`hub::projection::project_once` for a separate PostgreSQL or SQLite projector.
+Serving requests does not start a projector.
+
 `tidetable serve` exposes the same DAG logic over HTTP for remote workers
 and the read-only dashboard. It is the single writer: GET routes
 (`ready`, `next`, `list`, `deps`, `history`, `look-queue`, `validate`, `parallel`, `conflicts`)
@@ -333,16 +355,21 @@ curl -H "Authorization: Bearer $TIDETABLE_TOKEN" localhost:8471/api/tidetable/re
 
 A ratatui front end for one todo file or one hub project: what is running, what is
 ready, what is done, and the human-look checklist. It is a separate Rust binary in
-`tui/`; the Python wheel does not ship it. **The TUI never writes a todo file.** Every
-change goes through the `tidetable` CLI (local) or the hub (`POST /api/<slug>/done`);
-the only file it writes is the review-tick sidecar `.tidetable/review-ticks.json`.
+`tui/`. The Python wheel ships only the launcher. The default binary delegates local
+reads and actions to `tidetable-core` and hub operations to the HTTP API. The UI itself
+writes only the review-tick sidecar `.tidetable/review-ticks.json`.
+
+Run `tidetable-tui --local docs/todo.json` directly without installing Python.
+To use the CLI fallback, build with
+`cargo build --release --manifest-path tui/Cargo.toml --no-default-features`
+and put `tidetable` on `PATH`.
 
 **Local or hub?** One rule: a todo file path means local, a project slug means hub.
 
 | You run | It reads and writes | Actions it can do |
 | --- | --- | --- |
-| `tidetable tui docs/todo.json` | that file, through the `tidetable` CLI (always `--local`) | start, done, defer, clear, reject |
-| `tidetable tui` | the first `todo*.json` the CLI finds | same |
+| `tidetable tui docs/todo.json` | that file, through the local Rust core by default | start, done, defer, clear, reject |
+| `tidetable tui` | the local `todo*.json` search or file picker | same |
 | `tidetable tui my-slug --server URL` (or `$TIDETABLE_SERVER`) | the hub project, with live updates on its event stream | start, done, defer, clear, reject |
 | any of the above plus `--local` | forces local even when `$TIDETABLE_SERVER` is exported | local set |
 

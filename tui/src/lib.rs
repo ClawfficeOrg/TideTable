@@ -1,7 +1,7 @@
 //! TideTable TUI: data layer first, chrome later.
 //!
-//! The crate never writes a todo file. AGENTS.md makes the CLI (or the hub) the
-//! single writer, so every mutation goes through a `Source`, never `File::create`.
+//! The crate never writes a todo file. Each source delegates mutations to the
+//! Rust core, the CLI fallback, or the hub.
 
 pub mod app;
 pub mod hub;
@@ -26,11 +26,15 @@ pub fn before_panic(f: impl Fn() + Send + Sync + 'static) {
     }));
 }
 
+#[cfg(feature = "core")]
+pub use source::CoreRunner;
 pub use source::{
-    build_snapshot, parse_utc, phase_of, resolve_todo, Action, Blocked, CliRunner, Detail,
-    LocalSource, LookItem, PhaseProgress, Runner, Running, Snapshot, Source, SourceError, TaskRef,
+    build_snapshot, parse_utc, phase_of, resolve_todo, Action, Blocked, Detail, LocalBackend,
+    LocalSource, LookItem, PhaseProgress, Running, Snapshot, Source, SourceError, TaskRef,
     TODO_SEARCH_DIRS,
 };
+#[cfg(any(test, not(feature = "core")))]
+pub use source::{CliRunner, Runner};
 
 #[cfg(test)]
 mod tests {
