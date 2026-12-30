@@ -1,6 +1,6 @@
-# TKRun
+# TTRun
 
-**TKRun.** `tidetable tkrun run <todo.json>` (`overnight run` is a kept alias)
+**TTRun.** `tidetable run <todo.json>` (`tkrun run` and `overnight run` remain aliases)
 works through a todo file unattended, one task at a time (or `--jobs N` at once), inside a **git
 worktree** on a throwaway branch `tkrun/<date>` cut from the base branch.
 Your own checkout is never edited (dirty, on another branch, open in an editor:
@@ -8,18 +8,37 @@ all fine), and the branch is never merged: you review and merge it in the
 morning. It commits, but never tags or touches the base branch, and it pushes the run
 branch only if you set `push`.
 
+## Choosing the core
+
+Use `tidetable run` (short form `tt run`). The supervisor runs in Python and
+delegates roadmap commands to one backend for the whole run. Use
+`tidetable run docs/todo.json --dry-run` to see which it selected.
+
+1. Set `TIDETABLE_RUST` to an absolute path to use a specific Rust build,
+   or to `python` to use the supervisor's own Python interpreter.
+2. With no override, a source checkout checks `crates/tidetable-core/target/release`
+   and then `target/debug` for `tidetable` (`tidetable.exe` on Windows).
+   Build it with `cargo build --locked --release --manifest-path crates/tidetable-core/Cargo.toml`.
+3. With no build, including a normal wheel installation, the runner uses
+   `sys.executable -m tidetable`. It never searches `PATH` for a core executable.
+
+An invalid override or a binary missing the `(rust)` version marker stops
+startup. A failed command is never replayed through the other backend.
+Local runs pass `--local`. Hub runs pass `--server` with the project slug
+and supply the token through the child environment.
+
 ## Any repo, three steps
 
 ```bash
-tidetable tkrun init docs/todo.json            # writes .tidetable/tkrun.json
-tidetable tkrun run  docs/todo.json --dry-run  # routing, gate, command, prompt; changes nothing
-tidetable tkrun run  docs/todo.json --hours 8  # go (commit todo.json changes first)
+tidetable init docs/todo.json            # writes .tidetable/tkrun.json
+tidetable run  docs/todo.json --dry-run  # routing, gate, command, prompt; changes nothing
+tidetable run  docs/todo.json --hours 8  # go (commit todo.json changes first)
 ```
 
 `init` infers a gate from `Cargo.toml`, `package.json`, `pyproject.toml` or
 `go.mod`. With no config file at all the same inference applies. Stop early
-with `tidetable tkrun stop docs/todo.json` (after the current task), or
-`tidetable tkrun kill docs/todo.json` to hard-stop now (sentinel plus a
+with `tidetable stop docs/todo.json` (after the current task), or
+`tidetable kill docs/todo.json` to hard-stop now (sentinel plus a
 process-tree signal; see below). Keep the PC awake; a sleeping machine ends the
 run.
 
@@ -60,7 +79,7 @@ run.
 
 `--task ID` (repeatable) runs only the named tasks, which must be pending and
 ready (their prerequisites done). The run ends when none of them is left, so
-`tkrun run todo.json --task 1.6.1` runs exactly 1.6.1. It composes with `--jobs`.
+`run todo.json --task 1.6.1` runs exactly 1.6.1. It composes with `--jobs`.
 
 ## Running tasks in parallel
 
@@ -157,8 +176,8 @@ with a vendored sibling lives in Zoid's `examples/specttyr`.
 - Build output is per worktree: the first gate in a fresh worktree compiles from
   scratch. Repos needing submodules or untracked setup must prepare that
   themselves.
-- `tkrun stop` is cooperative: it writes the `STOP` sentinel, noticed between
-  tasks, so the current one finishes. `tkrun kill` is the hard stop: it writes
+- `stop` is cooperative: it writes the `STOP` sentinel, noticed between
+  tasks, so the current one finishes. `kill` is the hard stop: it writes
   `KILL` *and* tree-kills the runner PID, so a mid-task agent subprocess dies
   too. It signals the PID only if its start time matches the one the runner
   recorded in `pid.start`. If it cannot confirm that, it leaves the process
@@ -203,11 +222,13 @@ Read `.tkrun/log.md` (in your own checkout); `git log --stat <base>..tkrun/<date
 `git stash list` for failed attempts; then merge or cherry-pick, and clean up
 with `git worktree remove <path>` and `git branch -d tkrun/<date>`.
 
-## Compatibility with the old name
+## Command aliases and existing runs
 
-The runner was called `overnight` before 0.11. All of it still works:
+The Python package installs `tt` as an alias for `tidetable`. Both accept
+`init`, `run`, `stop`, `kill` and `adjudicate` directly. Existing runs and
+configuration stay in place.
 
-- `tidetable overnight ...` is a subparser alias for `tidetable tkrun ...`.
+- `tidetable tkrun ...` and `tidetable overnight ...` still accept all five runner verbs.
 - `import tidetable.overnight` is the same module object as `tidetable.tkrun`,
   so `isinstance`/monkeypatching against either name affects both.
 - `TKRUN_*` environment variables fall back to `OVERNIGHT_*`
@@ -215,11 +236,11 @@ The runner was called `overnight` before 0.11. All of it still works:
 - A config at `<repo>/.tidetable/overnight.json` is read when there is no
   `tkrun.json`; the `.overnight/` run directory (log, sentinels, pid) is used
   when `.tkrun/` is absent, so a run started under the old name is still
-  controllable with `tkrun stop`/`kill`.
+  controllable with `stop`/`kill`.
 - The agent result markers `TKRUN_RESULT:`/`TKRUN_SUMMARY:` are preferred, and
   the parser still accepts `OVERNIGHT_RESULT:`/`OVERNIGHT_SUMMARY:`.
 
-New names: `.tidetable/tkrun.json`, `.tkrun/`, branch `tkrun/<date>`, worktree
+Existing runs use `.tidetable/tkrun.json`, `.tkrun/`, branch `tkrun/<date>`, worktree
 `<repo>-tkrun-<date>`, owner `tkrun-<date>`.
 
 ## Known risks

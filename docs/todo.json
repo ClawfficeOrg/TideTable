@@ -1055,7 +1055,7 @@
         {
           "id": "5.0.9",
           "title": "Switch tk() to the Rust binary",
-          "status": "pending",
+          "status": "done",
           "goal": "Change Runner.tk() in tkrun.py to run the resolved Rust binary instead of python -m tidetable, and nothing else. Resolve the executable once at startup rather than trusting PATH, because the current line runs the Python module whatever tidetable.exe is installed. Keep --local for path arguments and the hub environment for slug arguments exactly as now. tkrun.py stays Python: this is the only file that changes, and it is one line plus the resolution. Gate the switch on the parity suite passing and the Windows concurrency fixture.",
           "touches": [
             "tidetable/tkrun.py"
@@ -1073,7 +1073,10 @@
           "complexity": "Low",
           "agent": "basic_dev_agent",
           "created_at": "2026-10-22T07:17:59Z",
-          "updated_at": "2026-10-22T07:17:59Z"
+          "updated_at": "2026-12-30T16:35:47Z",
+          "started_at": "2026-12-30T16:28:00Z",
+          "changelog": "TTRun resolves the Rust core once per run, with a Python fallback. tkrun and overnight remain command aliases.",
+          "completed_at": "2026-12-30T16:35:47Z"
         }
       ]
     },

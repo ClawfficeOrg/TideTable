@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `tidetable run` (short form `tt run`) starts the unattended runner. `init`, `stop`, `kill` and
+  `adjudicate` are also top-level commands. The `tkrun` and `overnight`
+  command groups still work. Existing config, run directories, branch names and owners
+  stay the same.
+- The Python supervisor selects the Rust core once per run when available.
+  Set `TIDETABLE_RUST` to an absolute executable path or `python` to override
+  automatic selection. A missing checkout build falls back to Python.
+
 ### Added
 
 - The Rust development binary supports `serve` and `--server`, including

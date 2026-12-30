@@ -1,6 +1,6 @@
 """Compatibility shim: the unattended runner was named `overnight` before 0.11.
 
-`tidetable tkrun ...` is the real command and `tidetable/tkrun.py` is the real
+`tidetable run` is the real command and `tidetable/tkrun.py` is the real
 module. This shim keeps `from tidetable import overnight`, `import
 tidetable.overnight` and `tidetable.overnight.<name>` working: it makes
 `tidetable.overnight` the *same module object* as `tidetable.tkrun`, so

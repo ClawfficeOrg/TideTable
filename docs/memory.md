@@ -18,9 +18,9 @@ tidetable/agents.py                   Tier -> provider/model config layering
 tidetable/jsonio.py                   Atomic writes, the file lock, the event log
 tidetable/sidebar.py                  Budgeted sidebar payload for harness panels
 tidetable/integrations.py             `integrations list|install|uninstall` adapters
-tidetable/tkrun.py                     TKRun: unattended runner (`tkrun`, `overnight` alias)
+tidetable/tkrun.py                     TTRun: unattended runner (`run`, aliases `tkrun run` and `overnight run`)
 tidetable/runs.py                      Live run state (pid/STOP/KILL/log) read by the sidebar
-tidetable/claude_hook.py              PreToolUse hook: asks TKRun's adjudicator
+tidetable/claude_hook.py              PreToolUse hook: asks TTRun's adjudicator
 tidetable/serve.py                    Single-writer HTTP API (`serve`)
 tidetable/remote.py                   `--server` client for it
 tidetable/mint.py, register.py        `mint-token`, `register-project`
@@ -96,7 +96,7 @@ pyproject.toml                           setuptools packaging, console script
   `blockers_for` path — no scheduling change, and nothing half-writes on
   rejection.
 - 0.11.0 retired the `overnight` name: `tidetable tkrun` and `tidetable/tkrun.py`
-  are canonical, `overnight` stays a subparser alias plus a same-object module
+  became canonical at that release. `overnight` stays a subparser alias plus a same-object module
   shim, and `.tidetable/overnight.json` / `.overnight/` are read as fallbacks.
   A gray-zone command is now either adjudicated (decision model) or prompted to
   the person; the static allow/deny lists are unchanged. The sidebar gained a
@@ -107,13 +107,15 @@ pyproject.toml                           setuptools packaging, console script
   writes are refused against a `base` and listed by `conflicts`; `edit` changes a
   task's plan fields; a Codex side panel; and the fixes from
   `docs/fable_52_review.md`, all closed.
-- Unreleased: the first eight tasks of phase 5.0 cover the model, storage, lock,
+- Unreleased: the nine tasks of phase 5.0 cover the model, storage, lock,
   scheduling, JSON reads, validation, agent configuration, claims, status changes,
   human review, task and phase creation, sidebar rendering, local run discovery
   and Markdown export in `crates/tidetable-core`. The TUI now uses the core locally
   by default. The Rust development binary also serves the hub and supports
   remote commands. `tests/parity` compares both implementations on temporary
-  files and loopback servers.
+  files and loopback servers. Use `tidetable run` or its short form `tt run`.
+  TTRun selects the Rust core once per run and
+  falls back to Python if no build is available.
 - The repo's `docs/todo.json` and the hub's `tidetable` project are two copies that
   do not sync. Make a status change in both.
 - Tests are stdlib `unittest`, run on Linux and Windows in CI against a
@@ -121,7 +123,7 @@ pyproject.toml                           setuptools packaging, console script
 
 ### Local test note (macOS)
 
-The suite shells out to `sys.executable -m tidetable` for the TKRun tests, so
+With the Python fallback, the suite shells out to `sys.executable -m tidetable` for the runner tests, so
 the package must be importable by that interpreter: run `pip install -e .` first,
 or export `PYTHONPATH`. On macOS the `/var` → `/private/var` symlink also makes
 `Path.resolve().relative_to()` raise in a few temp-dir tests; that is an
@@ -271,7 +273,7 @@ What changed in one long dogfooding session driving Swaygent with
   over: no SDK dependency, no API keys, no network. Unknown settings
   (`--option effort=xhigh`) pass through untouched so a supervisor can use them
   without TideTable knowing what they mean.
-- **The unattended runner is TKRun.** `tkrun` is the name; a new config is
+- **The unattended runner is TTRun.** `tkrun run` remains an alias for `run`. A new config is
   `.tidetable/tkrun.json` and a new run dir `.tkrun/`, with the pre-0.11
   `overnight` names (subparser alias, same-object module shim, legacy
   `.tidetable/overnight.json` config and `.overnight/` run dir) kept as
@@ -286,12 +288,9 @@ What changed in one long dogfooding session driving Swaygent with
   from the environment (`infisical run`), and the generated `opencode.json` holds
   `{env:...}` references, never values. A task already running when the window
   closes is not interrupted — only the *next* task reroutes to `fallback`.
-- **A Rust core may replace everything under TKRun, but `tkrun.py` stays
-  Python.** The seam is already a process boundary: `Runner.tk()` shells out to
-  `python -m tidetable` at twelve call sites, six distinct commands (`ready`,
-  `list`, `start`, `done`, `look-defer`, `reset`), so a Rust core only changes
-  that one line. Python is kept for TKRun because it is intentionally unstable
-  and the edit-run cycle is worth more there than the type safety.
+- **The supervisor stays in Python.** `Runner.tk()` uses one resolved Rust
+  executable or the Python fallback for all six commands. `TIDETABLE_RUST`
+  selects an absolute path or `python`. See `docs/tkrun.md`.
   `docs/rust-port.md` is the parity contract: the JSON shapes, exit codes and
   refusal wording a port must reproduce. Two details are load-bearing and easy
   to lose: `ready` and `next` exit `1` when nothing is runnable (that means

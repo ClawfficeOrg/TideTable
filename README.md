@@ -3,7 +3,7 @@
 **Structured task management for autonomous agents.**
 
 > TideTable was **TaskerKeeper** before 0.9.0. The `taskerkeeper` command, `TASKERKEEPER_*`
-> env vars and `.taskerkeeper/` config dirs still work; `tt` is the short command.
+> env vars and `.taskerkeeper/` config dirs still work.
 
 JSON-based alternative to markdown todo files. Stable IDs, dependency DAG, parallel execution groups, and semver version mapping. Built for [ralph](https://github.com/ClawfficeOrg/Zoid) but works with any autonomous agent.
 
@@ -19,6 +19,11 @@ Markdown todo files (`docs/todo-v*.md`) are great for humans but painful for age
 TideTable solves all of these with structured JSON.
 
 ## Quick Start
+
+The Python package installs `tidetable` and its short alias `tt`. For example,
+`tidetable run docs/todo.json --dry-run` and `tt run docs/todo.json --dry-run`
+show the same plan. Use `tidetable` in scripts to avoid conflicts with other
+tools named `tt`.
 
 ```bash
 git clone https://github.com/ClawfficeOrg/TideTable.git
@@ -73,8 +78,8 @@ and is never defaulted.
 | `mint-token <slug>` | Make a machine token for one project (`--scope`, `--days`, default 90), on a hub or locally. Shown once; `--save` stores it in your user environment |
 | `register-project <slug> --name <n> --repo-url <url>` | Add a project to the hub's registry, on a hub or in the local file |
 | `tui [file \| slug]` | Open the terminal UI, see [Terminal UI](#terminal-ui) |
-| `sidebar <file> [--width 80] [--height 40]` | Budgeted sidebar payload for harness panels: current, concurrent (disjoint), upcoming, current-phase tree, overall tree, and a live `run` section (TKRun status, branch, deadline, last log line) — sections cut to room with `more` counts instead of silent drops |
-| `tkrun run <file> [--hours 8] [--dry-run] [--jobs N] [--task ID] [--follow]` | Unattended runner (**TKRun**; `overnight` is a kept alias): claims each ready task, runs its tier's agent headless in its own git worktree on `tkrun/<date>`, gates it with *your* commands, reviews, commits, closes. Commits only there: never merges or touches the base branch, and pushes its own branch only if you set `push`. `--jobs N` runs up to N tasks at once, one worktree each, only disjoint `touches` together; `--task ID` (repeatable) narrows the run to named tasks; `--follow` echoes output live. `tkrun init` writes `.tidetable/tkrun.json` from the detected stack; `tkrun stop` ends a run after the current task; `tkrun kill` hard-stops now (sentinel plus process-tree signal). Leased lanes route a reservation-window provider to a fallback when the window closes. See [docs/tkrun.md](docs/tkrun.md) |
+| `sidebar <file> [--width 80] [--height 40]` | Budgeted sidebar payload for harness panels: current, concurrent (disjoint), upcoming, current-phase tree, overall tree, and a live `run` section (TTRun status, branch, deadline, last log line) — sections cut to room with `more` counts instead of silent drops |
+| `run <file> [--hours 8] [--dry-run] [--jobs N] [--task ID] [--follow]` | Unattended runner (**TTRun**; `tkrun run` and `overnight run` remain aliases): claims each ready task, runs its tier's agent headless in its own git worktree on `tkrun/<date>`, gates it with *your* commands, reviews, commits, closes. Commits only there: never merges or touches the base branch, and pushes its own branch only if you set `push`. `--jobs N` runs up to N tasks at once, one worktree each, only disjoint `touches` together; `--task ID` (repeatable) narrows the run to named tasks; `--follow` echoes output live. `init` writes `.tidetable/tkrun.json` from the detected stack; `stop` ends a run after the current task; `kill` hard-stops now (sentinel plus process-tree signal). Leased lanes route a reservation-window provider to a fallback when the window closes. See [docs/tkrun.md](docs/tkrun.md) |
 | `integrations list\|install\|uninstall <name\|all>` | Wire `integrations/` (opencode, pi, paseo, openchamber, [codex](integrations/codex/README.md)) into the tools that load them: runs `paseo plugin install` on the Paseo plugin (`--paseo-dir` keeps the old symlink), adds the opencode `tui.json` entry without touching your other plugins, runs `pi install`, prints the OpenChamber folder and Codex right sidebar setup commands. Needs a checkout; `--dry-run` previews |
 
 Every read command takes `--json`, so agents parse structured output instead of scraping box-drawing characters:
@@ -135,7 +140,12 @@ TideTable runs in two modes that differ only in who approves a shell command.
 apply, you see each command, and the base branch is yours. That is the ordinary
 `start`/`done` CLI and the `serve` hub.
 
-**Unattended** is **TKRun** (`tidetable tkrun run`), which works through a todo
+The Python supervisor uses the Rust core when built in this checkout.
+For an installed wheel, set `TIDETABLE_RUST` to its absolute executable path.
+Set `TIDETABLE_RUST=python` to force Python. The legacy command groups
+`tidetable tkrun` and `tidetable overnight` still work.
+
+**Unattended** is **TTRun** (`tidetable run`), which works through a todo
 file on a throwaway worktree branch with no one watching. The runner — never the
 agent — owns git history and TideTable state, and it decides each command with
 static lists passed to `claude -p` or written into a temporary `opencode.json`:
@@ -148,7 +158,7 @@ endpoint, a network error or a low-confidence verdict all mean deny.
 `TIDETABLE_DECISION_API_KEY` and `TIDETABLE_DECISION_MODEL` carry the credentials
 (env only). See [docs/permissions.md](docs/permissions.md).
 
-`tkrun run --jobs N` runs up to N tasks at once, each in its own worktree on its
+`run --jobs N` runs up to N tasks at once, each in its own worktree on its
 own branch, merged back one at a time; only tasks with disjoint `touches` run
 together. `--task ID` narrows a run to named tasks. See
 [docs/tkrun.md](docs/tkrun.md).
@@ -423,7 +433,7 @@ TideTable/
 │   ├── agents.py               # Tier → provider/model resolution
 │   ├── jsonio.py               # Atomic writes, the file lock, the event log
 │   ├── serve.py                # The hub (HTTP API); remote.py is its client
-│   ├── tkrun.py                # TKRun, the unattended runner
+│   ├── tkrun.py                # TTRun, the unattended runner
 │   ├── sidebar.py              # Payload for the harness panels
 │   ├── tui.py                  # Launches tidetable-tui
 │   ├── __main__.py             # python -m tidetable

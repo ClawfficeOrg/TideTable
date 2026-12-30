@@ -12,7 +12,8 @@ metadata:
 
 # TideTable Skill
 
-These instructions cover the installed Python CLI. A development build whose
+Use `tidetable` in scripts. The Python CLI also installs the alias `tt`, so
+`tt run` is shorthand for `tidetable run`. A development build whose
 `--version` ends in `(rust)` supports explicit local paths, `serve` and
 `--server URL` for the hub commands. Use `--local` for file-only operations
 such as `convert` and `release` when a hub is configured.
@@ -316,17 +317,18 @@ tidetable sidebar docs/todo-v7.json --width 80 --height 40 --json
 tidetable integrations install codex
 # Once installed, ask Codex to open the TideTable panel for the project.
 
-# TKRun: the unattended runner, on a throwaway worktree branch (`overnight` is a kept subcommand alias)
-tidetable tkrun init docs/todo-v7.json              # writes .tidetable/tkrun.json
-tidetable tkrun run  docs/todo-v7.json --dry-run    # preview: routing, gate, command, prompt
-tidetable tkrun run  docs/todo-v7.json --hours 8    # run until done or out of time
-tidetable tkrun run  docs/todo-v7.json --jobs 3     # up to 3 tasks at once, own worktree each
-tidetable tkrun run  docs/todo-v7.json --task 7.0.1 # only the named task(s), repeatable
-tidetable tkrun run  docs/todo-v7.json --follow     # echo agent output live (default on a tty)
-tidetable tkrun run  docs/todo-v7.json --adjudicate # gray-zone commands go to the decision model
-tidetable tkrun stop docs/todo-v7.json              # cooperative, after the current task
-tidetable tkrun kill docs/todo-v7.json              # hard stop: sentinel + process-tree kill
-tidetable tkrun adjudicate docs/todo-v7.json "rm -rf /"  # judge one command, no run
+# TIDETABLE_RUST accepts an absolute Rust binary path or python. See docs/tkrun.md.
+# TTRun: the unattended runner, on a throwaway worktree branch (`tkrun run` and `overnight run` remain aliases)
+tidetable init docs/todo-v7.json              # writes .tidetable/tkrun.json
+tidetable run  docs/todo-v7.json --dry-run    # preview: routing, gate, command, prompt
+tidetable run  docs/todo-v7.json --hours 8    # run until done or out of time
+tidetable run  docs/todo-v7.json --jobs 3     # up to 3 tasks at once, own worktree each
+tidetable run  docs/todo-v7.json --task 7.0.1 # only the named task(s), repeatable
+tidetable run  docs/todo-v7.json --follow     # echo agent output live (default on a tty)
+tidetable run  docs/todo-v7.json --adjudicate # gray-zone commands go to the decision model
+tidetable stop docs/todo-v7.json              # cooperative, after the current task
+tidetable kill docs/todo-v7.json              # hard stop: sentinel + process-tree kill
+tidetable adjudicate docs/todo-v7.json "rm -rf /"  # judge one command, no run
 
 # Which provider/model runs each tier, and where each setting came from
 tidetable agents show --todo docs/todo-v7.json
@@ -356,17 +358,17 @@ command. The mode is the **permission model**; the commands are the same CLI.
 - **Attended**: you drive the session. Your own opencode/claude permissions
   apply, a person sees and approves commands, and the base branch is yours to
   touch. This is the normal `tidetable start|done|...` use and the `serve` hub.
-- **Unattended**: **TKRun** (`tidetable tkrun run`) works through a todo file on
+- **Unattended**: **TTRun** (`tidetable run`) works through a todo file on
   a throwaway worktree branch. No human is watching, so the permission model is
   stricter and the runner — not the agent — owns git history and TideTable state.
 
-A run is unattended by construction: `tkrun run` builds the agent's environment
+A run is unattended by construction: `run` builds the agent's environment
 and permission lists itself. There is no flag that turns an attended session
-unattended; `tkrun` is the unattended entry point.
+unattended; `run` is the unattended entry point.
 
 ### How an unattended command is approved
 
-TKRun first checks every command against static lists, passed to `claude -p` or
+TTRun first checks every command against static lists, passed to `claude -p` or
 written into a temporary `opencode.json`:
 
 - `BASE_SHELL_ALLOW` — read-only inspection (`git status|diff|log|show`, `ls`),
@@ -392,7 +394,7 @@ model, a network error, a low confidence, or an unexpected verdict all mean deny
   which throws on a non-allow answer; `claude -p` gets a `PreToolUse` hook for Bash
   (`tidetable/claude_hook.py`) that answers allow or deny.
 - Every verdict is appended to `<run dir>/adjudicator.jsonl`. Try one without a
-  run: `tidetable tkrun adjudicate docs/todo.json "rm -rf /"`.
+  run: `tidetable adjudicate docs/todo.json "rm -rf /"`.
 
 Until it is on, an unlisted command is never silently run: the agent CLI asks the
 person. See `docs/permissions.md`.
@@ -406,7 +408,7 @@ keeps that lane's own key), and `agent_env_drop` hides more.
 
 ## Parallel jobs
 
-`tkrun run --jobs N` (or `parallel.jobs` in the config) runs up to N tasks at
+`run --jobs N` (or `parallel.jobs` in the config) runs up to N tasks at
 once. Each job gets its own worktree and branch off the run branch and is
 merged back `--no-ff` as it finishes, one at a time.
 

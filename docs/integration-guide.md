@@ -1,6 +1,10 @@
 # TideTable Integration Guide
 
-The installed CLI and TKRun use Python. The Rust development binary identifies
+Use `tidetable` in scripts. The Python package also installs `tt` as an alias,
+so `tt run` and `tidetable run` start the same supervisor. The supervisor
+runs in Python and uses the Rust core when available.
+
+The Rust development binary identifies
 itself with `(rust)` in `--version`. It supports explicit local paths, the hub
 client and [serving the hub](#serving-the-hub).
 
@@ -22,8 +26,8 @@ tidetable done  tidetable 1.1.2 --changelog "..."
 To run the unattended runner against a hub project from a local checkout:
 
 ```bash
-tidetable tkrun run tidetable --repo ~/code/myrepo --hours 4   # slug, not a path
-tidetable tkrun stop tidetable --repo ~/code/myrepo
+tidetable run tidetable --repo ~/code/myrepo --hours 4   # slug, not a path
+tidetable stop tidetable --repo ~/code/myrepo
 ```
 
 Claims and `done` go to the hub; code, gates and commits stay in a local
@@ -42,7 +46,7 @@ HTTPS with the bearer token — the API is never exposed unauthenticated.
 
 TideTable works as a standalone tool. No frameworks or platforms required.
 
-Every command (including `tkrun run|init|stop|kill|adjudicate`) takes the todo
+Every command (including `run|init|stop|kill|adjudicate`) takes the todo
 file as an optional argument. Omitted, it uses the one `todo*.json` in `.`,
 `docs/` or `.tidetable/` (searched in that order, first directory with a match
 wins), asks for a path on a terminal when none exists, and errors when stdin is
@@ -342,7 +346,7 @@ is a read projection tailed by `tidetable/projector.py`, never a scheduler. A da
 before 0.13 also needs `deploy/migrations/002_sessions_key.sql`, applied by hand; the hub's
 own `sessions.db` updates itself.
 
-Put the hub behind `https://`. The CLI, `mint-token`, `register-project`, `tkrun` and the TUI
+Put the hub behind `https://`. The CLI, `mint-token`, `register-project`, `run` and the TUI
 warn when a token is about to go over plain `http://` to another machine. On a network you
 trust (a VPN, a container network), `TIDETABLE_ALLOW_HTTP=1` turns the warning off.
 
@@ -465,9 +469,13 @@ tidetable sidebar docs/todo-v7.json --width 80 --height 40
 TIDETABLE_TODO=docs/todo-v7.json tidetable sidebar --json
 ```
 
-## Unattended Runs (TKRun)
+## Unattended Runs (TTRun)
 
-`tidetable tkrun run <file>` (`overnight` is a kept alias) works through a
+The Python supervisor resolves the Rust executable once when a run starts.
+See [core selection](tkrun.md#choosing-the-core) for the lookup order and
+Python fallback. All three command names share the same config and state.
+
+`tidetable run <file>` (`tkrun run` and `overnight run` remain aliases) works through a
 todo file unattended, one task at a time (or `--jobs N` at once), inside a **git
 worktree** on a throwaway branch `tkrun/<date>`. Your own checkout is never edited, and the
 branch is never merged or tagged, and pushed only if the config sets `push`. You
@@ -477,11 +485,11 @@ review, commit, `done`. Usage limits are slept through; failures park as stashes
 two consecutive failures end the run.
 
 ```bash
-tidetable tkrun init docs/todo-v7.json             # infer a gate, write .tidetable/tkrun.json
-tidetable tkrun run  docs/todo-v7.json --dry-run   # routing, gate, command, prompt
-tidetable tkrun run  docs/todo-v7.json --hours 8   # go
-tidetable tkrun stop docs/todo-v7.json             # cooperative: after the current task
-tidetable tkrun kill docs/todo-v7.json             # hard stop: KILL sentinel + tree-kill now
+tidetable init docs/todo-v7.json             # infer a gate, write .tidetable/tkrun.json
+tidetable run  docs/todo-v7.json --dry-run   # routing, gate, command, prompt
+tidetable run  docs/todo-v7.json --hours 8   # go
+tidetable stop docs/todo-v7.json             # cooperative: after the current task
+tidetable kill docs/todo-v7.json             # hard stop: KILL sentinel + tree-kill now
 ```
 
 Repo specifics (gate commands, prompt rules, `deny_edit` globs, `siblings`) live

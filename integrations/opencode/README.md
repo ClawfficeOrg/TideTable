@@ -61,7 +61,7 @@ one-liner `TideTable unavailable` and never throws.
 
 ## Adjudicator bridge (`tk-adjudicator.ts`)
 
-A second, separate plugin: the unattended-run permission hook. TKRun starts a
+A second, separate plugin: the unattended-run permission hook. TTRun starts a
 loopback decision service and passes its address to the agent; this plugin asks
 it, in the `execute.before` hook for `bash`/`shell`, whether the command may run,
 and **throws** on a non-allow answer (which aborts the tool). All the logic — the
