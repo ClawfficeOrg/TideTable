@@ -92,6 +92,11 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Exercise TTRun against the Rust core and hub
+        run: |
+          cargo build --locked --bin tidetable
+          cd ../..
+          python -m unittest discover -s tests -p 'test_ttrun.py' -v
       - name: Exercise the TUI against the Rust hub
         run: |
           export TIDETABLE_TEST_HUB_BIN="$(python -c 'from pathlib import Path; import sys; print(Path("target/debug/tidetable" + (".exe" if sys.platform == "win32" else "")).resolve())')"

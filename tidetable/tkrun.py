@@ -1,5 +1,5 @@
 """
-TKRun: the unattended task runner, `tidetable tkrun run <todo.json>`.
+TTRun: the unattended task runner, `tidetable run <todo.json>`.
 
 Works through a todo file one task at a time on a throwaway branch
 (`tkrun/<date>` cut from the base branch). Per task it claims the task,
@@ -10,7 +10,7 @@ It never touches the base branch and never tags. It pushes only when the config 
 `push`, and then only the run branch.
 
 Everything repo-specific lives in `<repo>/.tidetable/tkrun.json`
-(`tidetable tkrun init` writes a starter from the detected stack).
+(`tidetable init` writes a starter from the detected stack).
 
 The pre-0.11 names still work: `tidetable overnight ...` is a subparser alias,
 the `.overnight/` run directory and `overnight/<date>` branch are read as
@@ -700,6 +700,38 @@ def starter_config(root: Path) -> dict:
 
 # ── runner state ─────────────────────────────────────────────────────────────
 
+RUST_EXE = "tidetable.exe" if os.name == "nt" else "tidetable"
+
+
+def resolve_rust(root: Path | None = None) -> str | None:
+    """Pin the core before changing worktrees. The Python console script shares its name."""
+    override = jsonio.env_get("RUST").strip()
+    if override == "python":
+        return None
+    if override:
+        path = Path(override).expanduser()
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError("TIDETABLE_RUST must be an absolute path to a Rust binary or 'python'")
+    else:
+        # Search only our own source tree, never PATH or the project being run.
+        target = (root or Path(__file__).resolve().parents[1]) / "crates" / "tidetable-core" / "target"
+        for profile in ("release", "debug"):
+            path = target / profile / RUST_EXE
+            if path.is_file():
+                break
+        else:
+            return None
+    exe = str(path.resolve())
+    try:
+        result = subprocess.run([exe, "--version"], capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"Cannot run Rust core at {exe}: {exc}") from exc
+    if result.returncode or not re.fullmatch(r"tidetable \S+ \(rust\)", result.stdout.strip()):
+        raise ValueError(f"Expected the TideTable Rust binary at {exe} (check --version)")
+    return exe
+
+
 @dataclass
 class Runner:
     todo: Path
@@ -728,8 +760,11 @@ class Runner:
     events_file: str = ""            # --events: one JSON line per claim, gate and outcome
     run_id: str = ""                 # --run-id: stamped on every event line
 
+    tt_exe: str | None = field(init=False, repr=False)
+
     # derived paths / names
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        self.tt_exe = resolve_rust()
         self.branch = f"{self.cfg['branch_prefix']}/{self.date}"
         # On a hub several machines may run the same date; the owner names the machine
         # too, or one runner would count as "the same agent" and refresh another's claim.
@@ -982,7 +1017,9 @@ class Runner:
             env["TIDETABLE_ALLOW_HTTP"] = "1"    # `preflight` warned once; not on every call
         else:
             head = ["--local"]    # a $TIDETABLE_SERVER in the environment must not hijack a path
-        return run_proc([sys.executable, "-m", "tidetable", *head, *args], self.root, env=env)
+        # Never retry a failed write through the other backend. It may already have committed.
+        core = [self.tt_exe] if self.tt_exe else [sys.executable, "-m", "tidetable"]
+        return run_proc([*core, *head, *args], self.root, env=env)
 
     @property
     def todo_arg(self) -> str:
@@ -1899,6 +1936,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
     def show_dry_run(self, cur: str) -> int:
         gates = self.cfg["gate"]
         self.say("DRY RUN - nothing will be changed")
+        self.say(f"core: {self.tt_exe or 'python -m tidetable'}")
         self.say(f"repo {self.root} (on {cur}, {self.base} {self.main_sha[:7]})")
         self.say(f"would create worktree {self.wt_path} on {self.branch} from {self.base}; "
                  f"{self.home} is never edited")
@@ -1915,7 +1953,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
         self.say(f"phase review: {self.phase_spec if self.phase_enabled else 'off'}"
                  + (f" (on FAIL: {self.phase_on_fail})" if self.phase_enabled else ""))
         if not gates:
-            self.say("WARNING: no gate configured; run `tidetable tkrun init` or tasks close on review alone")
+            self.say("WARNING: no gate configured; run `tidetable init` or tasks close on review alone")
         for s in gates:
             self.say(f"gate: {s.get('name')}: {' '.join(s['cmd'])}"
                      + (f" (repo {s['repo']})" if s.get("repo") else ""))
@@ -2218,7 +2256,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
             return self.show_dry_run(cur)
         if not self.cfg["gate"] and not self.review_enabled and not self.phase_enabled:
             raise RuntimeError("no gate and no review configured: nothing would verify a task. "
-                               "Run `tidetable tkrun init` or enable review.")
+                               "Run `tidetable init` or enable review.")
         old, alive, _ = runs.runner_process(self.run_root)
         if old is not None and alive is not False:
             # Unknown counts as running: two supervisors would share one worktree.
@@ -2258,7 +2296,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
         with open(self.log_file, "a", encoding="utf-8") as f:
             f.write(f"\n## {self.date} run (pid {os.getpid()})\n\n")
         self.log(f"worktree {self.wt_path} on {self.branch}; deadline {self.deadline:%H:%M}; "
-                 f"stop: tidetable tkrun stop "
+                 f"stop: tidetable stop "
                  + (f"--repo {self.home} {self.todo_arg}" if self.hub else str(self.home / self.todo_rel)))
 
         counts = dict.fromkeys(("done", "partial", "skipped", "failed", "limited"), 0)
@@ -2362,7 +2400,7 @@ def cmd_run(args) -> int:
                     events_file=args.events or "", run_id=args.run_id or uuid.uuid4().hex[:12])
     if path is None:
         runner.say("no .tidetable/tkrun.json; using detected stack defaults "
-                   "(`tidetable tkrun init` writes one)")
+                   "(`tidetable init` writes one)")
     try:
         return runner.execute()
     except RuntimeError as e:
@@ -2501,10 +2539,13 @@ def cmd_kill(args) -> int:
 
 
 def add_parser(sub) -> None:
-    """`tidetable tkrun run|init|stop|kill <todo.json>` (`overnight` kept as an alias)."""
-    p = sub.add_parser("tkrun", aliases=["overnight"], help="TKRun: task runner on a throwaway branch")
-    inner = p.add_subparsers(dest="tkrun_command", required=True)
+    """Expose runner verbs directly and keep both historical command groups."""
+    _add_runner_verbs(sub)
+    legacy = sub.add_parser("tkrun", aliases=["overnight"], help="Legacy runner commands (see run)")
+    _add_runner_verbs(legacy.add_subparsers(dest="tkrun_command", required=True))
 
+
+def _add_runner_verbs(inner) -> None:
     run = inner.add_parser("run", help="Work through ready tasks until done, stopped or out of time")
     run.add_argument("todo_file", nargs="?", help="Path to todo JSON file (project slug with --server)")
     run.add_argument("--hours", type=float, default=None, help="Time budget (default 8; 0 with --minutes)")
@@ -2547,13 +2588,13 @@ def add_parser(sub) -> None:
                       help="With a hub (--server): the git checkout to work in (default: cwd)")
     init.set_defaults(func=cmd_init)
 
-    stop = inner.add_parser("stop", help="Ask a running TKRun to stop after the current task")
+    stop = inner.add_parser("stop", help="Ask a running TTRun to stop after the current task")
     stop.add_argument("todo_file", nargs="?", help="Path to todo JSON file (locates the repo)")
     stop.add_argument("--repo", metavar="PATH",
                       help="With a hub (--server): the git checkout to work in (default: cwd)")
     stop.set_defaults(func=cmd_stop)
 
-    kill = inner.add_parser("kill", help="Hard-stop a running TKRun: signal its process tree now")
+    kill = inner.add_parser("kill", help="Hard-stop a running TTRun: signal its process tree now")
     kill.add_argument("todo_file", nargs="?", help="Path to todo JSON file (locates the repo)")
     kill.add_argument("--repo", metavar="PATH",
                       help="With a hub (--server): the git checkout to work in (default: cwd)")

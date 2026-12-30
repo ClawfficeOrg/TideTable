@@ -4,7 +4,7 @@ Read-only Paseo plugin for TideTable (Paseo ≥ 0.11). A **right-sidebar
 (Explorer) panel** follows the open workspace: it finds the TideTable todo
 files in that project's directory and renders the five `tidetable sidebar`
 sections (current with details, concurrent, upcoming with waits, current-phase
-tree, overall tree) plus the live TKRun line. All scheduling stays in
+tree, overall tree) plus the live TTRun line. All scheduling stays in
 `tidetable/cli.py`: the server half shells out to the CLI.
 
 ## Layout

@@ -19,10 +19,10 @@ Every read command has a `--json` mode; do not break it.
 tidetable/cli.py                    All CLI logic. One file on purpose.
 tidetable/agents.py                 Tier -> provider/model resolution
 tidetable/integrations.py           `integrations list|install|uninstall` for the sidebar adapters
-tidetable/tkrun.py                  Unattended runner TKRun (`tkrun run|init|stop|kill`, `overnight` alias), the one supervisor
+tidetable/tkrun.py                  Unattended runner TTRun (`run|init|stop|kill|adjudicate`, `tkrun` and `overnight` aliases), the one supervisor
 tidetable/runs.py                   Live run state (pid / STOP / KILL / log) read by the sidebar
 tidetable/sidebar.py                Budgeted sidebar payload for the harness panels
-tidetable/claude_hook.py            Claude Code PreToolUse hook that asks TKRun's adjudicator
+tidetable/claude_hook.py            Claude Code PreToolUse hook that asks TTRun's adjudicator
 tidetable/serve.py                  The hub: single-writer HTTP API over cli.py, no DAG logic
 tidetable/sessions.py               Agent presence (one row per agent and project)
 tidetable/tokens.py                 Machine tokens; mint.py and register.py are their commands
@@ -49,6 +49,9 @@ docker-compose.yml, deploy/            the hub container, its project registry a
 
 ## Commands you will need
 
+Use `tidetable` in documentation and scripts. The Python package also installs
+`tt` as an alias. For example, `tt run` invokes `tidetable run`.
+
 ```bash
 python -m unittest discover -s tests -v     # the whole suite, ~5 minutes (tkrun's are slow)
 tidetable agents show                    # resolved tier -> provider/model
@@ -60,7 +63,7 @@ pip install .                               # non-editable install must keep wor
 (cd web && npm ci && npm run build && npx svelte-check)               # when web/ changed
 ```
 
-The tkrun tests spawn `python -m tidetable` from a temp directory, so the package
+With the Python fallback, the runner tests spawn `python -m tidetable` from a temp directory, so the package
 must be importable there: `pip install .` first, or set `PYTHONPATH` to the
 checkout. Without it about 55 tests fail with `No module named tidetable`.
 
@@ -79,7 +82,7 @@ name the server. Remote output is JSON only; a new `serve` route that should be
 reachable from the CLI gets a row in `remote.ROUTES` and a test in
 `TestRemoteClient`.
 
-**TKRun on a hub keeps the todo off the branch.** With `--server`, `Runner.hub`
+**TTRun on a hub keeps the todo off the branch.** With `--server`, `Runner.hub`
 is set: `todo_arg` is the slug, `todo_paths` is empty, and `todo_changes()`
 returns `[]` — never call `changed_paths(root, [])` for todo files, an empty
 pathspec means "everything". The owner includes the hostname. Local mode passes
@@ -189,8 +192,8 @@ dependency, an API key lookup, or a network call — the supervisor owns that.
 Model IDs in `DEFAULT_TIERS` are data, not endorsements; keep them current but
 do not build logic around specific ones.
 
-**`tkrun.py` is the only supervisor.** `tidetable tkrun run` (alias
-`overnight run`) shells out to agent CLIs and to git, because an unattended loop
+**`tkrun.py` is the only supervisor.** `tidetable run` (aliases
+`tkrun run` and `overnight run`) shells out to agent CLIs and to git, because an unattended loop
 has to. That is
 allowed in exactly that module: it never imports an SDK or reads an API key
 (the CLIs own auth), `cli.py` only registers its subparser, and no scheduling
@@ -198,6 +201,10 @@ logic may depend on it. It must never touch the base branch or tag, and it
 pushes only the run branch, only when the repo's config sets `push`; the
 runner, not the agent, owns git history and tidetable state. Everything
 repo-specific belongs in `<repo>/.tidetable/tkrun.json`, never in code.
+
+Resolve the Rust core once from `TIDETABLE_RUST` or the source checkout's
+Cargo output. Never use a bare `tidetable` from PATH. Keep the Python fallback
+and never replay a failed Rust command through it.
 
 Three things it must keep doing, each fixed after it stranded a run:
 `run_proc` waits on the process, never on pipe EOF (a daemon that inherits stdout
@@ -208,7 +215,8 @@ after `tk start` resets the task before the run aborts, with a hub `done` or
 sub-command; a fast-path allow needs every sub-command listed as written.
 
 **The old name keeps working.** The runner was `overnight` before 0.11.
-`overnight` stays a subparser alias, `tidetable/overnight.py` is a shim that
+Keep the `tkrun` and `overnight` command groups as aliases for the top-level runner verbs.
+`tidetable/overnight.py` is a shim that
 re-exports the *same module object* as `tidetable/tkrun.py` (so monkeypatching
 either name affects both), `TKRUN_*` env vars fall back to `OVERNIGHT_*`, and a
 legacy `.tidetable/overnight.json` config or `.overnight/` run directory is used

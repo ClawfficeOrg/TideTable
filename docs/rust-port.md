@@ -1,4 +1,4 @@
-# Rust port: the contract tkrun depends on
+# Rust port: the contract TTRun depends on
 
 **Status:** started. `crates/tidetable-core` has the model, storage and lock (§5),
 scheduling, path conflicts, and the `--json` output and exit codes of `ready`, `next`, `list`,
@@ -18,8 +18,9 @@ panes. Actions use the typed `Mutation` constructors and reload under the lock.
 Building the TUI with `--no-default-features` selects the Python CLI fallback.
 
 The development `tidetable` binary runs the local parity cases with explicit
-file paths and `--local`. Its release report is read-only. The installed CLI
-and TKRun still use Python.
+file paths and `--local`. Its release report is read-only. The installed CLI and the
+TTRun supervisor use Python. TTRun prefers Rust for roadmap commands
+when a build is available.
 
 The default `hub` feature builds the Axum server and the remote CLI adapter.
 `hub.rs` handles the HTTP boundary. Blocking requests use Tokio's blocking
@@ -36,53 +37,27 @@ See the [parity guide](../tests/parity/README.md).
 
 **Goal:** move the TideTable core (todo model, scheduling, claims, validation)
 into Rust so `tidetable-tui` and embedders like Oarlock stop needing a Python
-install, without changing what TKRun sees.
+install, without changing what TTRun sees.
 
 `tkrun.py` stays Python. It is unstable by design, and Python's edit-run cycle
 is an asset there, not a cost. This document exists so that decision stays
-cheap: the port is allowed to replace everything under TKRun, and is not
-allowed to change anything TKRun can observe.
+cheap: the port is allowed to replace everything under TTRun, and is not
+allowed to change anything TTRun can observe.
 
 ---
 
 ## 1. Why the split falls where it does
 
-`tkrun.py` is about 2,600 lines and has exactly one dependency on core: a single
-method that shells out.
+The `tidetable run` supervisor (also available as `tt run`) stays in `tidetable/tkrun.py`. Its
+`Runner.tk()` method runs all six roadmap commands with the same executable
+throughout the run, including parallel workers. The supervisor looks up
+`TIDETABLE_RUST` or the checkout's Cargo output and verifies the Rust version
+marker at startup. With no build, or with `TIDETABLE_RUST=python`, it uses
+`sys.executable -m tidetable`. See [core selection](tkrun.md#choosing-the-core).
 
-```python
-def tk(self, *args: str) -> Proc:
-    env = {"TIDETABLE_OWNER": self.owner, "TASKERKEEPER_OWNER": self.owner}
-    head: list[str] = []
-    if self.hub:
-        env["TIDETABLE_SERVER"] = self.hub["server"]
-        env["TIDETABLE_TOKEN"] = self.hub.get("token", "")
-    else:
-        head = ["--local"]    # a $TIDETABLE_SERVER in the environment must not hijack a path
-    return run_proc([sys.executable, "-m", "tidetable", *head, *args], self.root, env=env)
-```
-
-Twelve call sites, all through that method, all in the same shape
-(`<command> <todo_or_slug> <args> --json?`). Nothing else in `tkrun.py`
-imports core logic; it imports `jsonio._pid_alive` and three constants from
-`runs.py` (`RUN_DIR_NAME`, `LEGACY_RUN_DIR_NAME`, `control_dir`), and the rest
-is `subprocess`, `git`, `ctypes` and threads.
-
-When the Rust binary supports both modes and passes the parity gate, the
-planned change to `tk()` is one line:
-
-```python
-return run_proc([self.tt_exe, *head, *args], self.root, env=env)
-```
-
-`self.tt_exe` is the binary path resolved once at startup, not a bare name from
-`PATH`. That matters even though the binary is called `tidetable`: the current
-line is `[sys.executable, "-m", "tidetable", ...]`, which runs the *Python
-module* and would keep doing so no matter what `tidetable.exe` sits on `PATH`.
-The switch is therefore explicit in `tk()`, and rolling back is putting the
-`sys.executable` form back.
-
-Everything in this document is the set of facts that makes that line safe.
+Local commands pass `--local` to protect paths from an inherited hub URL.
+Hub commands specify `--server` explicitly so a file with the same name
+as a slug cannot redirect them. The owner and token stay in the environment.
 
 ### What is not ported
 
@@ -97,7 +72,7 @@ Everything in this document is the set of facts that makes that line safe.
 
 ---
 
-## 2. The six commands TKRun calls
+## 2. The six commands TTRun calls
 
 Argument order matters and is not uniform. Reproduced exactly as
 `tkrun.py` builds it.
@@ -149,7 +124,7 @@ Top level, from `cmd_ready`:
 
 **Exit code is `0` when `ready` or `in_progress` is non-empty, and `1` when both
 are empty.** This is not an error condition; it means "nothing runnable". Any
-port that exits `1` on success, or `0` on an empty queue, changes TKRun's
+port that exits `1` on success, or `0` on an empty queue, changes TTRun's
 termination behaviour.
 
 `task_summary` is defined in `cli.py` and is the single most important shape in
@@ -189,7 +164,7 @@ absent from the source file, so absent here):
 Note that `agent` is **overwritten** by the resolved tier, and
 `agent_derived: true` records that no tier was named on the task. A port that
 emits the task's own `agent` field here, or omits `agent_derived`, silently
-changes which model TKRun dispatches.
+changes which model TTRun dispatches.
 
 `--disjoint` additionally filters `ready` and sets `disjoint: true`; `deferred`
 then lists what was held back and why.
@@ -215,7 +190,7 @@ zeroes, in `VALID_STATUSES` order.
 `complete` is `phase_is_complete`, which treats `done`, `needs_human_look`,
 `cancelled` and `moved` as terminal. A phase with no tasks is complete.
 
-The phase-review gate in TKRun reads `phases[]` and picks the entry containing
+The phase-review gate in TTRun reads `phases[]` and picks the entry containing
 the finished task, so `id`, `complete` and the nested `tasks[].id` are the parts
 that matter; `title` is used as the review prompt's fallback goal.
 
@@ -231,7 +206,7 @@ that matter; `title` is used as the review prompt's fallback goal.
 }
 ```
 
-TKRun does not pass `--json` to `start`, but the shape is documented here
+TTRun does not pass `--json` to `start`, but the shape is documented here
 because it is the cleanest statement of the claim semantics and a future
 embedder will want it.
 
@@ -271,7 +246,7 @@ Note `goal` and `success` are included but `touches` is not, unlike
 
 ### 3.6 Other `--json` commands, for completeness
 
-Not called by TKRun, needed by the TUI and the sidebar integrations.
+Not called by TTRun, needed by the TUI and the sidebar integrations.
 
 `next --json` — exit `1` and `{"task": null, "blocked": [...]}` when nothing is
 runnable, with `blocked` listing every pending task and its reasons (observed
@@ -345,7 +320,7 @@ reason. Both are load-bearing.
 
 Verified: an all-done file gives `{"ready": [], ...}` and exit `1`. `ready`
 returns `0 if listed or running else 1`, so exit 1 means "no work", not
-"broken". Any supervisor that treats non-zero as fatal will stop working; TKRun
+"broken". Any supervisor that treats non-zero as fatal will stop working; TTRun
 does not, because it reads the JSON.
 
 ### Actual times are written by the status change
@@ -358,7 +333,7 @@ if an older version made the claim) and `completed_at` on the first move to `don
 
 Every refusal in `cli.py` is a `print()`. `run_proc` merges the streams, but a
 port that writes refusals to stderr and keeps stdout clean for machines will
-change the text TKRun logs. Keep the wording:
+change the text TTRun logs. Keep the wording:
 
 ```
 Error: task 4.0.3 is held by a@b until 2026-10-22T05:42:14Z.
@@ -393,7 +368,7 @@ Task 4.0.1 is already done.
 ```
 
 The success line for `look-defer` is `◐ Task 4.0.3 queued for a human look
-(was pending).` — TKRun does not parse it, but `.tkrun/log.md` history in every
+(was pending).` — TTRun does not parse it, but `.tkrun/log.md` history in every
 existing repo contains it. The parenthetical reports the status the task had
 immediately before, so it reads `(was in_progress)` when the task was claimed.
 
@@ -411,7 +386,7 @@ Precedence, highest first:
 
 So `--server` and `--local` are a complete pair; no third "force hub" flag is
 needed, because `--server` already supplies the URL explicitly. What the port
-must not break is the two consequences TKRun relies on:
+must not break is the two consequences TTRun relies on:
 
 - `--local` wins over an exported `$TIDETABLE_SERVER`, which is why `tk()`
   passes it for a path argument.
@@ -486,7 +461,7 @@ not tell" falls through to the age-based rule, it does not mean "dead".
 `write_json` writes a temp file in the same directory and replaces the target,
 retrying up to 8 times with 50ms delay, because Windows refuses a rename while
 another process holds the target open. A port that does a bare
-`fs::rename` will produce intermittent failures under TKRun's parallel jobs.
+`fs::rename` will produce intermittent failures under TTRun's parallel jobs.
 
 The Rust crate keeps a file's existing line endings, where Python on Windows always writes
 CRLF. It keeps key order, unknown keys and the text of numbers.
@@ -542,7 +517,7 @@ needing Python.
 
 **Slice 2 — mutations.** `start`, `done`, `look-defer`, `look-queue`,
 `look-clear`, `reset`, `status`, `add`, `add-phase`, `release`. This is the
-slice that makes `tk()` work: all six calls TKRun makes are covered. Port the
+slice that makes `tk()` work: all six calls TTRun makes are covered. Port the
 lock and atomic-write semantics here, with the Windows probe done properly.
 
 **Slice 3 — `serve`.** axum on the same core. Route table and token scoping from
@@ -575,7 +550,7 @@ The port is only safe if a test can prove it. The method:
    empty, all done, one ready, blocked by task, blocked by phase, in progress
    held by another owner, lease expired, needs_human_look queued,
    cancelled prerequisite, cycle, duplicate id, missing required field.
-4. **Cover the refusals.** The exit-1 paths carry the wording TKRun logs, so
+4. **Cover the refusals.** The exit-1 paths carry the wording TTRun logs, so
    they need fixtures as much as the happy paths.
 5. **Concurrency fixture.** Two `start` calls racing the same task; exactly one
    wins, the other exits 1. This is the lock test and it must be run on Windows.
@@ -624,10 +599,8 @@ keeping identical rather than "fixing" during the port, because
 ### The binary is named `tidetable`
 
 Same name as the Python console script, so a Rust build can replace it without
-every script, hook and `AGENTS.md` in the suite changing. The rollback is
-`pip install --force-reinstall` of the wheel, which is cheap because the Python
-package stays intact and published during the port — this is a reason to keep
-the two implementations side by side until Slice 2 is green, not to merge them.
+every script, hook and `AGENTS.md` in the suite changing. The runner can switch back to Python with
+`TIDETABLE_RUST=python`.
 
 Because the name is shared, a wrong `tidetable` on `PATH` is indistinguishable
 from a right one. The Rust binary should therefore answer `--version` with
@@ -641,7 +614,7 @@ Three tiers, and the port should not spend effort above where it is needed.
 | Output | Requirement |
 | --- | --- |
 | `--json` from every command in §3 | exact keys, types, nesting; key order free |
-| Refusal and success text read by TKRun (`start`, `done`, `reset`, `look-defer`) | byte-identical, because it lands in `.tkrun/log.md` |
+| Refusal and success text read by TTRun (`start`, `done`, `reset`, `look-defer`) | byte-identical, because it lands in `.tkrun/log.md` |
 | `ready`/`next` exit codes | exact |
 | `sidebar --json` | exact payload; this is the only thing harnesses consume |
 | `sidebar` human text | structural only |

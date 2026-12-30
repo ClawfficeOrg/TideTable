@@ -16,16 +16,16 @@ permission layer to speak of: whatever your harness allows is what happens.
 
 ## Unattended
 
-**TKRun** (`tidetable tkrun run <todo.json>`, `overnight` kept as an alias) works
+**TTRun** (`tidetable run <todo.json>`, also `tt run <todo.json>`) works
 through a todo file on a throwaway worktree branch with no one watching. Two
 things change because of that:
 
 - **The runner owns history and state.** It commits, and it is the only writer of
   TideTable state. It never merges or touches the base branch, and it pushes the
   run branch only when `push` is set; the agent it spawns may do none of these.
-- **The permission model is stricter.** `tkrun run` builds the agent's
+- **The permission model is stricter.** `tidetable run` builds the agent's
   environment and permission lists itself. There is no flag that turns an
-  attended session unattended; `tkrun` is the unattended entry point.
+  attended session unattended; `tidetable run` is the unattended entry point.
 
 ### Static lists
 
@@ -153,12 +153,12 @@ Every verdict is appended to `<run dir>/adjudicator.jsonl` and echoed to the log
 Try one command without a full run:
 
 ```bash
-tidetable tkrun adjudicate docs/todo.json "rm -rf /"
+tidetable adjudicate docs/todo.json "rm -rf /"
 ```
 
 Config (`adjudicator` in `.tidetable/tkrun.json`): `enabled`,
 `min_confidence` (default 0.6), `timeout_seconds` (15), and the three `*_env`
-names. `tkrun run --adjudicate` / `--no-adjudicate` overrides `enabled` per run.
+names. `tidetable run --adjudicate` / `--no-adjudicate` overrides `enabled` per run.
 Credentials are env-only — never in the config file. Until this is on, an
 unlisted command is not silently run: opencode asks (`bash: "*": "ask"`) and
 `claude -p` keeps the asking permission mode, so the person decides.
