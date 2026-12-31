@@ -1,0 +1,30 @@
+# Disposable identity provider. Never point this at an existing database.
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.11.1
+  environment:
+    AUTHENTIK_SECRET_KEY: ${TT_KEY:?}
+    AUTHENTIK_POSTGRESQL__HOST: db
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${TT_PASS:?}
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+  depends_on:
+    db:
+      condition: service_healthy
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${TT_PASS:?}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "authentik"]
+      interval: 2s
+      retries: 20
+  server:
+    <<: *authentik
+    command: server
+    ports: ["127.0.0.1::9000"]
+  worker:
+    <<: *authentik
+    command: worker
