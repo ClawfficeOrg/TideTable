@@ -75,6 +75,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/{slug}/status"): "cmd_status",
     ("POST", "/api/{slug}/add"): "cmd_add",
     ("POST", "/api/{slug}/add-phase"): "cmd_add_phase",
+    ("POST", "/api/{slug}/move"): "cmd_move",
     ("POST", "/api/{slug}/edit"): "cmd_edit",
     ("POST", "/api/{slug}/look-defer"): "cmd_look_defer",
     ("POST", "/api/{slug}/look-clear"): "cmd_look_clear",
@@ -170,7 +171,7 @@ def _bound_write_allowed(token: tokens_store.Credential, slug: str, route: str, 
         return access.can_write(roles)
     if verb == "look-clear":
         return bool({"Developer", "Maintainer"}.intersection(roles))
-    return verb in ("add", "add-phase", "edit", "status") and "Maintainer" in roles
+    return verb in ("add", "add-phase", "move", "edit", "status") and "Maintainer" in roles
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -981,10 +982,31 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                     "moved_to": moved_to_text,
                 }
 
+    if route in ("/api/{slug}/add", "/api/{slug}/move"):
+        phase_id = _opt_str(data_in, "phase", "phase_id")
+        options = {key: _opt_str(data_in, key) for key in ("before", "after", "position")}
+        options["next_task"] = _body_truthy(data_in.get("next"))
+
+    if route == "/api/{slug}/move":
+        task_id = _opt_str(data_in, "task", "task_id", "id")
+        if not task_id:
+            return 400, {"error": "missing task=<id>"}
+        with _WRITE_LOCK, FileLock(todo_path):
+            data = cli.load_todo(todo_path)
+            if isinstance(base, int):
+                stale = _stale_base(todo_path, route, task_id, base, owner, data_in)
+                if stale:
+                    return stale
+            try:
+                result = cli.move_task(data, task_id, phase_id, **options)
+            except ValueError as exc:
+                return (404 if str(exc).endswith("not found") else 400), {"error": str(exc)}
+            _commit(data, todo_path, "move", owner=owner, **result, **extras)
+            return 200, result
+
     if route == "/api/{slug}/add":
-        phase_id = str(data_in.get("phase") or data_in.get("phase_id") or "").strip()
         title = str(data_in.get("title") or "").strip()
-        if not phase_id:
+        if not phase_id and not any(options.values()):
             return 400, {"error": "missing phase=<id>"}
         if not title:
             return 400, {"error": "missing title"}
@@ -1009,10 +1031,16 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                 if tier_name is None and isinstance(agent_field, str):
                     if agent_field in _AGENT_TIERS:
                         tier_name = agent_field
+                try:
+                    phase, index = cli.placement(data, phase_id, **options)
+                except ValueError as exc:
+                    return (404 if str(exc).endswith("not found") else 400), {"error": str(exc)}
+                phase_id = phase["id"]
                 task = cli.add_task(
                     data,
                     phase_id,
                     title,
+                    index=index,
                     goal=goal,
                     prerequisites=prereqs,
                     complexity=complexity,
@@ -1034,6 +1062,8 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                 }
                 # Body extras win so repo/branch/agent audit fields always land.
                 event_fields.update(extras)
+                if index is not None:
+                    event_fields["index"] = index
                 _commit(data, todo_path, "add", **event_fields)
                 return 200, {
                     "task": cli.task_summary(task, tiers),

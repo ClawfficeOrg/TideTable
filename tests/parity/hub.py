@@ -110,6 +110,7 @@ def exercise(root: Path, rust: bool) -> dict:
         call("private/list", key=reader, status=403)
         call("demo/start", {}, reader, 403)
         call("demo/add", {}, writer, 403)
+        call("demo/move", {}, writer, 403)
         call("stream?slugs=private", key=reader, status=403)
         call("stream?slug=unknown", status=404)
         call("missing/list", status=404)
@@ -141,6 +142,11 @@ def exercise(root: Path, rust: bool) -> dict:
         call("demo/add-phase", {"phase": "2.0", "title": "More", "owner": "a"})
         added = call("demo/add", {"phase": "2.0", "title": "Write", "owner": "a",
                                   "touches": "docs", "estimate_minutes": 3})
+        inserted = call("demo/add", {"before": added["id"], "title": "Earlier", "owner": "a"})
+        call("demo/move", {"task": inserted["id"], "after": added["id"], "owner": "a"})
+        call("demo/move", {"task": inserted["id"], "next": True, "owner": "a"})
+        call("demo/move", {"task": inserted["id"], "position": "last", "owner": "a", "base": 0}, status=409)
+        call("demo/status", {"task": inserted["id"], "status": "cancelled", "owner": "a"})
         call("demo/status", {"task": added["id"], "status": "cancelled", "owner": "a"})
         for route in ("history", "base", "list", "sessions", "validate", "ready"):
             call("demo/" + route)
@@ -193,9 +199,10 @@ def exercise(root: Path, rust: bool) -> dict:
         log.mkdir()
         before = todo.read_bytes()
         call("demo/edit", dict(task, title="Cannot log"), status=503)
+        call("demo/move", {"task": added["id"], "position": "first"}, status=503)
         assert todo.read_bytes() == before
         saved = json.loads(todo.read_text(encoding="utf8"))
-        contender = saved["phases"][1]["tasks"][0]
+        contender = next(t for t in saved["phases"][1]["tasks"] if t["id"] == added["id"])
         assert contender.pop("claimed_by") in {"one", "two"}
         results["saved"] = saved
     with patch.dict(os.environ, {"TK_MULTI_USER": "1"}), server(root, rust) as port:

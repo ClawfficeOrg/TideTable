@@ -12,8 +12,6 @@ use std::path::Path;
 #[derive(Debug, Args)]
 pub(super) struct Fields {
     #[arg(long)]
-    pub(super) phase: String,
-    #[arg(long)]
     pub(super) title: String,
     #[arg(long, default_value = "")]
     pub(super) goal: String,
@@ -27,6 +25,10 @@ pub(super) struct Fields {
 
 #[derive(Debug, Args)]
 pub(super) struct NewTask {
+    #[arg(long, default_value = "")]
+    pub(super) phase: String,
+    #[command(flatten)]
+    pub(super) placement: Placement,
     #[command(flatten)]
     pub(super) fields: Fields,
     #[arg(long,default_value="Medium",value_parser=["Low","Medium","High","Very High"])]
@@ -45,6 +47,8 @@ pub(super) struct NewTask {
 
 #[derive(Debug, Args)]
 pub(super) struct NewPhase {
+    #[arg(long)]
+    pub(super) phase: String,
     #[command(flatten)]
     pub(super) fields: Fields,
     #[arg(long)]
@@ -116,6 +120,149 @@ fn schedule(item: &mut Value, fields: &Fields, minutes: Option<u32>) {
     }
 }
 
+#[derive(Debug, Args, Default)]
+pub(super) struct Placement {
+    #[arg(long)]
+    pub(super) before: Option<String>,
+    #[arg(long)]
+    pub(super) after: Option<String>,
+    #[arg(long)]
+    pub(super) position: Option<String>,
+    #[arg(long)]
+    pub(super) next: bool,
+}
+
+impl Placement {
+    pub(super) fn reorder(
+        &self,
+        todo: &mut Todo,
+        id: &str,
+        phase: Option<&str>,
+    ) -> std::result::Result<Value, String> {
+        let (parent, _) = find_task(todo, id).ok_or_else(|| format!("task {id} not found"))?;
+        let pid = parent.id().ok_or("missing phase ID")?.to_owned();
+        if phase.is_some_and(|p| p != pid) {
+            return Err("cross-phase moves would change the task ID".into());
+        }
+        let old = parent
+            .tasks()
+            .position(|t| t.id() == Some(id))
+            .ok_or("missing task")?;
+        let (_, index) = self.resolve(todo, &pid, Some(id))?;
+        let index = index.ok_or("choose a placement for move")?;
+        let tasks = todo.data_mut()["phases"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|p| p["id"] == pid)
+            .unwrap()["tasks"]
+            .as_array_mut()
+            .unwrap();
+        let current = tasks.iter().position(|t| t["id"] == id).unwrap();
+        let task = tasks.remove(current);
+        tasks.insert(index, task);
+        let mut result = json!({"task":id,"phase":pid,"from_index":old,"index":index});
+        let task = &tasks[index];
+        if task["status"] == "pending"
+            && task["prerequisites"].as_array().is_some_and(|deps| {
+                tasks[index + 1..].iter().any(|t| {
+                    deps.contains(&t["id"])
+                        && !matches!(t["status"].as_str(), Some("done" | "needs_human_look"))
+                })
+            })
+        {
+            result["warning"] = json!("Unfinished prerequisites still run first.");
+        }
+        Ok(result)
+    }
+
+    pub(super) fn resolve(
+        &self,
+        todo: &mut Todo,
+        phase: &str,
+        moving: Option<&str>,
+    ) -> std::result::Result<(String, Option<usize>), String> {
+        let count = [
+            self.before.is_some(),
+            self.after.is_some(),
+            self.position.is_some(),
+            self.next,
+        ]
+        .into_iter()
+        .filter(|b| *b)
+        .count();
+        if count > 1 {
+            return Err("choose only one placement".into());
+        }
+        if !matches!(self.position.as_deref(), None | Some("first" | "last")) {
+            return Err("position must be first or last".into());
+        }
+        let mut pid = phase.to_owned();
+        let mut anchor = self.before.clone().or_else(|| self.after.clone());
+        if self.next {
+            anchor = crate::schedule::ready_tasks(todo)
+                .iter()
+                .filter_map(|task| task.id())
+                .find(|id| {
+                    Some(*id) != moving
+                        && (phase.is_empty()
+                            || id.rsplit_once('.').is_some_and(|(p, _)| p == phase))
+                })
+                .map(str::to_owned);
+            if anchor.is_none() && phase.is_empty() {
+                return Err("no runnable task to anchor --next; specify --phase".into());
+            }
+        }
+        if let Some(id) = &anchor {
+            if moving == Some(id) {
+                return Err("cannot move a task relative to itself".into());
+            }
+            let parent = find_task(todo, id)
+                .and_then(|(p, _)| p.id())
+                .ok_or_else(|| format!("anchor task {id} not found"))?;
+            if !phase.is_empty() && phase != parent {
+                return Err("anchor must be in the same phase".into());
+            }
+            pid = parent.into();
+        }
+        if pid.is_empty() {
+            return Err("specify --phase, --before, --after or --next".into());
+        }
+        if count == 0 {
+            if moving.is_some() {
+                return Err("choose a placement for move".into());
+            }
+            return Ok((pid, None));
+        }
+        let p = todo
+            .data_mut()
+            .get_mut("phases")
+            .and_then(Value::as_array_mut)
+            .and_then(|ps| ps.iter_mut().find(|p| p["id"] == pid))
+            .ok_or_else(|| format!("phase {pid} not found"))?;
+        let ordered = p["task_order"] == "array";
+        let tasks = p["tasks"]
+            .as_array_mut()
+            .ok_or_else(|| format!("invalid tasks in phase {pid}"))?;
+        if !ordered {
+            tasks.sort_by_cached_key(|t| {
+                crate::schedule::id_key(t["id"].as_str().unwrap_or_default())
+            });
+        }
+        let mut rest = tasks.iter().filter(|t| t["id"].as_str() != moving);
+        let index = if let Some(id) = anchor {
+            rest.position(|t| t["id"] == id).ok_or("missing anchor")?
+                + usize::from(self.after.is_some())
+        } else if self.position.as_deref() == Some("first") {
+            0
+        } else {
+            rest.count()
+        };
+        p["task_order"] = json!("array");
+        Ok((pid, Some(index)))
+    }
+}
+
 impl NewTask {
     pub(super) fn apply(&self, todo: &mut Todo, path: &Path) -> Result<Outcome> {
         let fields = &self.fields;
@@ -127,12 +274,15 @@ impl NewTask {
                 )));
             }
         }
-        let pid = &fields.phase;
+        let (pid, index) = match self.placement.resolve(todo, &self.phase, None) {
+            Ok(value) => value,
+            Err(reason) => return Ok(Outcome::refuse(reason)),
+        };
         let Some(phase) = todo
             .data_mut()
             .get_mut("phases")
             .and_then(Value::as_array_mut)
-            .and_then(|ps| ps.iter_mut().find(|p| p["id"] == *pid))
+            .and_then(|ps| ps.iter_mut().find(|p| p["id"] == pid))
         else {
             return Ok(Outcome::refuse(format!("phase {pid} not found")));
         };
@@ -165,15 +315,19 @@ impl NewTask {
             task["parallel_group"] = json!(group);
         }
         schedule(&mut task, fields, self.estimate);
-        tasks.push(task);
+        tasks.insert(index.unwrap_or(tasks.len()), task);
         let derived = if self.agent.is_none() {
             format!(" (tier {agent} from complexity {})", self.complexity)
         } else {
             String::new()
         };
+        let mut event = json!({"event":"add","task":id,"owner":default_owner(),"to":"pending","complexity":self.complexity,"agent":agent});
+        if let Some(i) = index {
+            event["index"] = json!(i);
+        }
         Ok(Outcome::changed(
             format!("✓ Added task {id} — {}{derived}", fields.title),
-            json!({"event":"add","task":id,"owner":default_owner(),"to":"pending","complexity":self.complexity,"agent":agent}),
+            event,
         ))
     }
 }
@@ -181,7 +335,7 @@ impl NewTask {
 impl NewPhase {
     pub(super) fn refusal(&self) -> Option<String> {
         let fields = &self.fields;
-        let id = &fields.phase;
+        let id = &self.phase;
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
         if !id
             .split_once('.')
@@ -202,7 +356,7 @@ impl NewPhase {
 
     pub(super) fn apply(&self, todo: &mut Todo) -> Outcome {
         let fields = &self.fields;
-        let id = &fields.phase;
+        let id = &self.phase;
         let Some(phases) = todo
             .data_mut()
             .entry("phases")

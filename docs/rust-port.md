@@ -5,7 +5,7 @@ scheduling, path conflicts, and the `--json` output and exit codes of `ready`, `
 `deps`, `parallel` and `history`. It also implements `validate` and the six `agents`
 subcommands, including per-setting `_sources` and locked configuration edits.
 The local handlers in `mutations::Mutation` cover `start`, `done`, `look-defer`,
-`look-queue`, `look-clear`, `reset`, `status`, `add` and `add-phase`. The caller
+`look-queue`, `look-clear`, `reset`, `status`, `add`, `move` and `add-phase`. The caller
 passes the resolved file path to `run`. The library returns stdout text and
 the exit code. Completing a phase reports release readiness without tagging.
 The core also renders the sidebar and exports Markdown. `commands::sidebar`

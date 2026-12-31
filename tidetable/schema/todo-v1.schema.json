@@ -68,6 +68,10 @@
         },
         "title": { "type": "string" },
         "goal": { "type": "string", "description": "One-paragraph deliverable description" },
+        "task_order": {
+          "enum": ["id", "array"],
+          "description": "Pending task priority within this phase. Defaults to numeric ID order. Explicit placement selects array order."
+        },
         "prerequisites": {
           "type": "array",
           "items": { "type": "string" },

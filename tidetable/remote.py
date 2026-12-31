@@ -45,13 +45,14 @@ ROUTES = {
     "status": ("POST", "status"),
     "add": ("POST", "add"),
     "add-phase": ("POST", "add-phase"),
+    "move": ("POST", "move"),
     "edit": ("POST", "edit"),
     "look-defer": ("POST", "look-defer"),
     "look-clear": ("POST", "look-clear"),
 }
 
 #: writes that carry a base: the hub event count the caller decided against.
-BASED = {"start", "done", "reset", "status", "edit", "look-defer", "look-clear"}
+BASED = {"move", "start", "done", "reset", "status", "edit", "look-defer", "look-clear"}
 
 #: commands that take a todo file but have no hub route.
 LOCAL_ONLY = {"convert", "release"}
@@ -175,6 +176,8 @@ def build_request(args) -> tuple[str, str, dict]:
                            ("estimate_minutes", args.estimate_minutes), ("due", args.due)):
             if value:
                 body[key] = value
+    elif cmd == "move":
+        body = {"task": args.task_id, "owner": _owner(args), **extras}
     elif cmd == "add-phase":
         body = {"phase": args.phase, "title": args.title, "owner": _owner(args)}
         for key, value in (("goal", args.goal), ("prerequisites", args.prereq),
@@ -215,6 +218,10 @@ def build_request(args) -> tuple[str, str, dict]:
         body = {"task": args.task_id, "owner": _owner(args),
                 "reject": bool(args.reject), **extras}
 
+    if cmd in ("add", "move"):
+        for key in ("phase", "before", "after", "position", "next"):
+            if getattr(args, key, None):
+                body[key] = getattr(args, key)
     if cmd in BASED and getattr(args, "base", None) is not None:
         body["base"] = args.base
 

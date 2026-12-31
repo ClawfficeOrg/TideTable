@@ -33,6 +33,7 @@
     "POST /api/{slug}/status": "manage",
     "POST /api/{slug}/add": "manage",
     "POST /api/{slug}/add-phase": "manage",
+    "POST /api/{slug}/move": "manage",
     "POST /api/{slug}/edit": "manage",
     "GET /api/admin/access": "admin",
     "POST /api/admin/access": "admin",

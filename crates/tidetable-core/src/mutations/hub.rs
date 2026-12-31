@@ -1,6 +1,6 @@
 //! Hub-only preconditions and response shapes around the same in-memory transitions as the CLI.
 use super::{
-    add::{Fields, NewPhase, NewTask},
+    add::{Fields, NewPhase, NewTask, Placement},
     transition, Action, Outcome, Retirement, Target,
 };
 use crate::{
@@ -177,6 +177,19 @@ pub(crate) fn write(path: &Path, db: &Path, slug: &str, verb: &str, b: &Value) -
                 moved_to,
                 force,
             }
+        }
+        "move" => {
+            if let Some(n) = base {
+                check_base(path, verb, id, &owner, b, n)?;
+            }
+            let phase = opt(b, &["phase", "phase_id"], &[])?;
+            let result = placement(b)?
+                .reorder(&mut todo, id, phase.as_deref())
+                .map_err(|msg| error(if msg.ends_with("not found") { 404 } else { 400 }, msg))?;
+            let mut event = result.clone();
+            event["event"] = json!("move");
+            commit(path, &todo, event, b, &owner)?;
+            return Ok(result);
         }
         "edit" => return edit(&mut todo, path, id, b, &owner, base),
         _ => return Err(error(404, "not found")),
@@ -364,20 +377,33 @@ fn schedule(b: &Value, verb: &str) -> Api<Value> {
     Ok(out)
 }
 
+fn placement(b: &Value) -> Api<Placement> {
+    Ok(Placement {
+        before: opt(b, &["before"], &[])?,
+        after: opt(b, &["after"], &[])?,
+        position: opt(b, &["position"], &[])?,
+        next: yes(&b["next"]),
+    })
+}
+
 fn create(todo: &mut Todo, path: &Path, verb: &str, b: &Value) -> Api<(Value, Value)> {
-    let phase = text(
-        b,
-        if verb == "add" {
-            &["phase", "phase_id"]
-        } else {
-            &["phase", "phase_id", "id"]
-        },
-    )
+    let mut place = Placement::default();
+    let phase = if verb == "add" {
+        place = placement(b)?;
+        opt(b, &["phase", "phase_id"], &[])?.or_else(|| {
+            (place.before.is_some()
+                || place.after.is_some()
+                || place.next
+                || place.position.is_some())
+            .then(String::new)
+        })
+    } else {
+        text(b, &["phase", "phase_id", "id"])
+    }
     .ok_or_else(|| error(400, "missing phase=<id>"))?;
     let title = text(b, &["title"]).ok_or_else(|| error(400, "missing title"))?;
     let dates = schedule(b, verb)?;
     let fields = Fields {
-        phase: phase.clone(),
         title,
         goal: opt(b, &["goal"], &[])?.unwrap_or_default(),
         prereq: list(b, &["prerequisites", "prereq"])?,
@@ -386,6 +412,7 @@ fn create(todo: &mut Todo, path: &Path, verb: &str, b: &Value) -> Api<(Value, Va
     };
     let result = if verb == "add-phase" {
         let new = NewPhase {
+            phase: phase.clone(),
             fields,
             after: text(b, &["after"]),
             before: text(b, &["before"]),
@@ -405,6 +432,8 @@ fn create(todo: &mut Todo, path: &Path, verb: &str, b: &Value) -> Api<(Value, Va
                 .map(String::from)
         });
         NewTask {
+            phase: phase.clone(),
+            placement: place,
             fields,
             agent,
             complexity: opt(b, &["complexity"], LEVELS)?.unwrap_or_else(|| "Medium".into()),
@@ -421,6 +450,11 @@ fn create(todo: &mut Todo, path: &Path, verb: &str, b: &Value) -> Api<(Value, Va
         return Err(error(
             if msg.contains("already exists") {
                 409
+            } else if verb == "add"
+                && !msg.ends_with("not found")
+                && !msg.ends_with("does not exist")
+            {
+                400
             } else {
                 404
             },
@@ -436,7 +470,8 @@ fn create(todo: &mut Todo, path: &Path, verb: &str, b: &Value) -> Api<(Value, Va
             transition::task_mut(todo, id)
                 .insert("estimate_minutes".into(), dates["estimate_minutes"].clone());
         }
-        json!({"id":id,"phase":phase,"task":summary(todo,path,id)?})
+        let parent = find_task(todo, id).and_then(|(p, _)| p.id());
+        json!({"id":id,"phase":parent,"task":summary(todo,path,id)?})
     };
     Ok((payload, event))
 }

@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Insert and reorder tasks within a phase using `add` and `move` in both
+  CLIs and hubs. Choose an anchor, first, last or next runnable position.
+  Existing roadmaps keep numeric priority until a placement is requested.
 - The Rust development binary supports `serve` and `--server`, including
   scoped credentials, live updates, sessions and stale-write conflicts.
   The library can project task and event data to PostgreSQL or SQLite.

@@ -287,6 +287,12 @@ tidetable parallel docs/todo-v7.json
 tidetable deps docs/todo-v7.json 7.0.1
 
 # Add a task (new ID is the phase's max sequence + 1)
+# Placement preserves IDs. Move only within the original phase.
+tidetable add docs/todo-v7.json --before 7.2.3 --title "Prepare inputs"
+tidetable add docs/todo-v7.json --next --title "Check build"
+tidetable move docs/todo-v7.json 7.2.3 --after 7.2.1
+tidetable move docs/todo-v7.json 7.2.3 --position last
+# Use --position first or last with --phase for adds. --next respects dependencies and leases.
 tidetable add docs/todo-v7.json --phase 7.2 --title "New feature"   --goal "..." --prereq 7.0.1 --complexity High --agent pro_dev_agent
 
 # Edit a task's plan fields (status is separate: start/done/status). Lists are replaced whole;
@@ -302,7 +308,7 @@ tidetable convert docs/todo-v7.json -o docs/todo-v7.md
 
 # Single-writer core API (VPS hub): same DAG logic over HTTP, never a second implementation
 tidetable serve --port 8471 --registry deploy/registry.json
-# GET /api/projects, GET /api/<slug>/ready|next|list|deps|history|look-queue|validate|parallel|conflicts|base|sessions|sidebar, POST .../start|done|reset|status|add|add-phase|edit|look-defer|look-clear|heartbeat, GET /api/stream (SSE)
+# GET /api/projects, GET /api/<slug>/ready|next|list|deps|history|look-queue|validate|parallel|conflicts|base|sessions|sidebar, POST .../start|done|reset|status|add|add-phase|move|edit|look-defer|look-clear|heartbeat, GET /api/stream (SSE)
 # A write the hub refuses as stale (409, "conflict": true) means the task changed: re-read it, then decide again
 # Multi-user hubs use TIDETABLE_TOKEN from the dashboard Credentials page.
 tidetable mint-token myproj                         # legacy hubs only

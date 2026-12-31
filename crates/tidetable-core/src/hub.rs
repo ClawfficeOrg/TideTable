@@ -143,6 +143,7 @@ pub(crate) const WRITES: &[&str] = &[
     "reset",
     "add",
     "add-phase",
+    "move",
     "edit",
     "look-defer",
     "look-clear",

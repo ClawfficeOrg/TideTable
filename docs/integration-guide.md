@@ -315,7 +315,7 @@ Serving requests does not start a projector.
 and the read-only dashboard. It is the single writer: GET routes
 (`ready`, `next`, `list`, `deps`, `history`, `look-queue`, `validate`, `parallel`, `conflicts`)
 call the CLI functions and return the `--json` shapes, beside `sidebar`, `sessions` and `base`; POST routes (`start`, `done`,
-`reset`, `status`, `add`, `add-phase`, `edit`, `look-defer`, `look-clear`) hold a server lock plus
+`reset`, `status`, `add`, `add-phase`, `move`, `edit`, `look-defer`, `look-clear`) hold a server lock plus
 `FileLock`, reload inside the lock, and enforce claim leases. `status` only retires a
 task (`cancelled`/`moved`; 400 otherwise) and, like `look-defer` and `done`, answers 409
 for another owner's live claim unless the body sets `force`; `look-defer` also answers
@@ -565,6 +565,29 @@ tidetable add my-todo.json --phase 7.1 \
 
 The new ID is the phase's highest sequence number plus one. Unknown
 prerequisites are rejected rather than written.
+
+### Inserting and moving tasks
+
+```bash
+tidetable add my-todo.json --after 7.1.3 --title "Review results"
+tidetable add my-todo.json --phase 7.1 --position first --title "Prepare input"
+tidetable move my-todo.json 7.1.4 --before 7.1.2
+tidetable move my-todo.json 7.1.4 --next
+```
+
+Send one of `before` or `after` (task ID), `position` (`first` or `last`),
+or `next` (boolean) with `POST /api/<slug>/add` or `POST /api/<slug>/move`.
+Both use the same management permission as editing. For a move include
+`task` and the observed event count as `base` to detect stale task writes.
+The result includes `phase`, `task`, zero-based `from_index` and `index`, and
+an optional dependency warning. Refresh the list after a write. Keep the
+returned array order when displaying tasks.
+
+An explicit placement sets `task_order` to `array` within one phase, starting
+from numeric ID order. Moves keep the phase and ID. For adds, an anchor
+selects its phase. Without a phase, `next` uses the first runnable pending
+task and fails if there is none. With a phase it searches there and falls
+back to appending. The scheduler still checks dependencies and claims.
 
 ### Editing a Task
 

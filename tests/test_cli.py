@@ -2663,6 +2663,18 @@ class TestRemoteClient(unittest.TestCase):
             code = cli.main(head + list(argv))
         return code, out.getvalue(), err.getvalue()
 
+    def test_task_placement_reaches_the_hub(self):
+        code, out, err = self.run_cli("add", "demo", "--next", "--title", "Next")
+        self.assertEqual(code, 0, out + err)
+        task_id = json.loads(out)["id"]
+        self.assertEqual(cli.find_next(cli.load_todo(self.todo_path))["id"], task_id)
+        code, out, err = self.run_cli("move", "demo", task_id, "--after", "1.0.1")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["index"], 1)
+        code, out, err = self.run_cli("move", "demo", task_id, "--base", "0", "--position", "first")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(cli.find_next(cli.load_todo(self.todo_path))["id"], "1.0.1")
+
     def test_schedule_fields_reach_the_hub(self):
         code, out, err = self.run_cli("add", "demo", "--phase", "1.0", "--title", "Dated",
                                       "--planned-start", "2026-12-28", "--estimate", "2h",
