@@ -87,6 +87,9 @@ def exercise(root: Path, rust: bool) -> dict:
     prefix, reader, _ = tokens.mint_token(store, ["demo"], ["read"])
     with sqlite3.connect(store) as db:
         _, writer, _ = tokens.issue(db, ["demo"], ["read", "write"], 1, "agent:bot")
+        # Identity is public in claims and events. Keep the row ID fixed across both fixtures.
+        db.execute("UPDATE machine_tokens SET id='0123456789abcdef' WHERE principal='agent:bot'")
+        _, sibling, _ = tokens.issue(db, ["demo"], ["read", "write"], 1, "agent:bot")
     db.close()
     with access._connect(root / "access.sqlite") as db:
         db.execute("INSERT INTO grants(target,project,role) VALUES ('agent:bot','demo','Agent')")
@@ -110,6 +113,7 @@ def exercise(root: Path, rust: bool) -> dict:
         call("private/list", key=reader, status=403)
         call("demo/start", {}, reader, 403)
         call("demo/add", {}, writer, 403)
+        call("demo/move", {}, writer, 403)
         call("stream?slugs=private", key=reader, status=403)
         call("stream?slug=unknown", status=404)
         call("missing/list", status=404)
@@ -123,8 +127,11 @@ def exercise(root: Path, rust: bool) -> dict:
         call("demo/reset", task, status=428)
         call("demo/status", dict(task, status="pending"), status=400)
         call("demo/start", dict(task, base=-1), status=400)
-        call("demo/start", dict(task, base=0), writer)
-        call("demo/next?owner=a", key=writer)
+        claim = call("demo/start", dict(task, base=0), writer)
+        assert claim["owner"] == "worker:agent:bot/demo/0123456789abcdef"
+        call("demo/next?owner=different", key=writer)
+        call("demo/done", dict(task, owner=claim["owner"]), sibling, 409)
+        call("demo/reset", dict(task, base=1), sibling, 409)
         call("demo/start", task, status=409)
         call("demo/done", task, status=409)
         call("demo/reset", dict(task, base=0), status=409)
@@ -141,6 +148,11 @@ def exercise(root: Path, rust: bool) -> dict:
         call("demo/add-phase", {"phase": "2.0", "title": "More", "owner": "a"})
         added = call("demo/add", {"phase": "2.0", "title": "Write", "owner": "a",
                                   "touches": "docs", "estimate_minutes": 3})
+        inserted = call("demo/add", {"before": added["id"], "title": "Earlier", "owner": "a"})
+        call("demo/move", {"task": inserted["id"], "after": added["id"], "owner": "a"})
+        call("demo/move", {"task": inserted["id"], "next": True, "owner": "a"})
+        call("demo/move", {"task": inserted["id"], "position": "last", "owner": "a", "base": 0}, status=409)
+        call("demo/status", {"task": inserted["id"], "status": "cancelled", "owner": "a"})
         call("demo/status", {"task": added["id"], "status": "cancelled", "owner": "a"})
         for route in ("history", "base", "list", "sessions", "validate", "ready"):
             call("demo/" + route)
@@ -193,9 +205,10 @@ def exercise(root: Path, rust: bool) -> dict:
         log.mkdir()
         before = todo.read_bytes()
         call("demo/edit", dict(task, title="Cannot log"), status=503)
+        call("demo/move", {"task": added["id"], "position": "first"}, status=503)
         assert todo.read_bytes() == before
         saved = json.loads(todo.read_text(encoding="utf8"))
-        contender = saved["phases"][1]["tasks"][0]
+        contender = next(t for t in saved["phases"][1]["tasks"] if t["id"] == added["id"])
         assert contender.pop("claimed_by") in {"one", "two"}
         results["saved"] = saved
     with patch.dict(os.environ, {"TK_MULTI_USER": "1"}), server(root, rust) as port:
@@ -267,6 +280,16 @@ def admin(port: int, results: dict) -> None:
 def check_clients() -> None:
     import unittest
     from test_cli import TestRemoteClient, todo, task, phase
+    from test_ownership import OwnershipTests
+
+    class RustOwnership(OwnershipTests):
+        def start_hub(self) -> tuple[str, int]:
+            # Exercise bound workers alongside legacy clients during migration.
+            context = server(self.root, True)
+            with patch.dict(os.environ, TK_MULTI_USER="0"):
+                port = context.__enter__()
+            self.addCleanup(context.__exit__, None, None, None)
+            return "127.0.0.1", port
 
     class PythonClient(TestRemoteClient):
         TOKEN = KEY
@@ -295,7 +318,7 @@ def check_clients() -> None:
             return result.returncode, result.stdout, result.stderr
 
     suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
-                               for cls in (PythonClient, RustClient))
+                               for cls in (PythonClient, RustClient, RustOwnership))
     if not unittest.TextTestRunner().run(suite).wasSuccessful():
         raise SystemExit(1)
 

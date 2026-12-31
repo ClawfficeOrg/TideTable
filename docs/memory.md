@@ -139,7 +139,7 @@ environment artifact, not a code failure.
   else `TIDETABLE_LEASE_MINUTES`, else 60 minutes.
 - **Disjoint fan-out.** `ready --disjoint` / `next --disjoint` filter by
   `touches` overlap (`paths_conflict`: equal, one a directory containing the
-  other, or patterns that can meet), counting in-progress tasks as holding their paths. Greedy in ID order
+  other, or patterns that can meet), counting in-progress tasks as holding their paths. Greedy in scheduling order
   so the result is stable. Plain `ready` reports the overlaps as a warning.
 - **Event log.** `<file>.events.jsonl`, one JSON line per transition, written
   inside the lock, best-effort. `history` replays it. `TIDETABLE_EVENTS=0`
@@ -229,6 +229,11 @@ What changed in one long dogfooding session driving Swaygent with
   can fix, and run it by hand once before an unattended run.
 
 ## Decisions
+
+- **Placement (6.2).** Numeric ID order remains the default. Explicit placement
+  opts one phase into array priority. Use `move` for ordering and `status moved`
+  only for retirement. Phase prefixes remain part of the ID invariant.
+  Task ordering is independent of the claim and prerequisite checks.
 
 - **One implementation of the DAG.** `ralph/ralph-json.sh` was a parallel
   jq implementation and had already drifted (different ordering, different

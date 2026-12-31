@@ -26,6 +26,9 @@ An invalid override or a binary missing the `(rust)` version marker stops
 startup. A failed command is never replayed through the other backend.
 Local runs pass `--local`. Hub runs pass `--server` with the project slug
 and supply the token through the child environment.
+Give each independent hub runner a separate credential. A bound credential
+selects the same worker across restarts, regardless of the displayed owner.
+Jobs sharing a runner credential share that worker identity.
 
 ## Any repo, three steps
 
@@ -86,8 +89,16 @@ ready (their prerequisites done). The run ends when none of them is left, so
 `--jobs N` (or `parallel.jobs` in the config) runs up to N tasks at once. Each
 gets its own worktree and branch (`tkrun/<date>-<id>`) cut from the run
 branch, and is merged back with `--no-ff` as it finishes, one at a time. The
-todo file is only ever written in the run worktree, so jobs never conflict on
-task state.
+local todo file is only written in the run worktree. In hub mode, the hub
+owns the roadmap and verifies each worker's claims.
+
+On a multi-user hub, give each job a distinct read/write credential for
+the project. For example, with `--jobs 3`, put the first credential in
+`TIDETABLE_TOKEN` and supply the other two as a JSON array of strings in
+`TKRUN_WORKER_TOKENS`. Inject both variables through your secret manager.
+The runner checks the worker identities before dispatch. If you have one
+credential, use `--jobs 1`. Changing `--owner` cannot create another worker.
+See [client access and parallel jobs](multi-user.md#client-access-and-parallel-jobs).
 
 - A task runs next to others only if it declares `touches` and none of its
   paths overlaps with a running task's, by the rule of `ready --disjoint`. A

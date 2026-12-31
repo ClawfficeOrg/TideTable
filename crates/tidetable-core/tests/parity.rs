@@ -130,6 +130,14 @@ fn states() -> Vec<(&'static str, Value)> {
     };
     vec![
         ("empty", todo(json!([]))),
+        (
+            "array priority",
+            todo(json!([{"id":"1.0","task_order":"array","tasks":[
+                task("1.0.3", "pending", json!({"touches":["src"]})),
+                task("1.0.1", "pending", json!({"touches":["src/a"]})),
+                task("1.0.2", "pending", json!({"prerequisites":["1.0.1"]}))
+            ]}])),
+        ),
         ("no phases key", json!({})),
         ("phase without tasks", todo(json!([{"id": "1.0"}]))),
         ("all done", one("done", json!({}))),

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Both hubs now identify a bound worker by principal, project and credential.
+  Use separate credentials for concurrent workers. Finish or reset old claims
+  first, or let them expire. Maintainer overrides require `--reason` and
+  recovering someone else's live claim requires an explicit forced reset.
+- The Python hub checks project roles against an explicit route policy.
+  It rechecks subscriptions while idle and before every replayed or live
+  event, closing the connection when a subscribed grant is lost.
 - `tidetable run` (short form `tt run`) starts the unattended runner. `init`, `stop`, `kill` and
   `adjudicate` are also top-level commands. The `tkrun` and `overnight`
   command groups still work. Existing config, run directories, branch names and owners
@@ -19,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Insert and reorder tasks within a phase using `add` and `move` in both
+  CLIs and hubs. Choose an anchor, first, last or next runnable position.
+  Existing roadmaps keep numeric priority until a placement is requested.
 - The Rust development binary supports `serve` and `--server`, including
   scoped credentials, live updates, sessions and stale-write conflicts.
   The library can project task and event data to PostgreSQL or SQLite.

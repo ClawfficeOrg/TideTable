@@ -63,6 +63,7 @@ type SidebarPayload = {
   current?: { tasks?: TaskRow[]; more?: number };
   concurrent?: { tasks?: TaskRow[]; more?: number; deferred?: number };
   upcoming?: { tasks?: TaskRow[]; more?: number };
+  access?: { roles: string[]; principal: string | null; actions: string[] };
   phase?: { id?: string; title?: string; tree?: string[]; more?: number };
   overall?: { tree?: string[]; more?: number };
   run?: RunState | null;
@@ -141,6 +142,10 @@ export function renderText(payload: SidebarPayload, collapsed: boolean): string 
   const conTasks = con.tasks ?? [];
   const upTasks = up.tasks ?? [];
   const lines = ["TideTable ▼", "═".repeat(24)];
+  if (payload.access) {
+    const {roles, principal, actions} = payload.access;
+    lines.push([roles.join("+") || "Scoped", principal || "Legacy", actions.length ? actions.join(", ") : "Read only"].join(" · "));
+  }
   const run = payload.run;
   if (run && run.status) {
     if (run.status === "running") {

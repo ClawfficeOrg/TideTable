@@ -467,15 +467,53 @@ impl App {
         }
     }
 
+    fn allowed(&self, verb: char) -> bool {
+        if self.read_only || self.is_denied() {
+            return false;
+        }
+        let Some(access) = &self.snap.access else {
+            return true;
+        };
+        let action = match verb {
+            'd' => "done",
+            'l' => "look-defer",
+            's' => "start",
+            _ => "look-clear",
+        };
+        if !access.actions.iter().any(|v| v == action) {
+            return false;
+        }
+        if let Some(worker) = &access.worker {
+            if matches!(verb, 'd' | 'l') {
+                return self.selected_entry().is_some_and(|e| {
+                    self.snap.in_progress.iter().any(|r| {
+                        r.id == e.id && !r.lease_expired && r.owner.as_ref() == Some(worker)
+                    })
+                });
+            }
+        }
+        true
+    }
+
     pub fn hints(&self) -> String {
         let mut h = String::from("j/k move · tab/1-4 view · space tick · r refresh");
-        if self.read_only {
+        if self.read_only
+            || self.is_denied()
+            || self
+                .snap
+                .access
+                .as_ref()
+                .is_some_and(|a| a.actions.is_empty())
+        {
             h.push_str(" · read-only");
         } else {
             match self.tab {
-                Tab::Now => h.push_str(" · d done · l defer"),
-                Tab::Upcoming => h.push_str(" · s start"),
-                Tab::Review => h.push_str(" · c clear · x reject"),
+                Tab::Now if self.allowed('d') => h.push_str(" · d done · l defer"),
+                Tab::Now if !self.snap.in_progress.is_empty() => {
+                    h.push_str(" · needs your active claim")
+                }
+                Tab::Upcoming if self.allowed('s') => h.push_str(" · s start"),
+                Tab::Review if self.allowed('c') => h.push_str(" · c clear · x reject"),
                 _ => {}
             }
         }
@@ -650,7 +688,7 @@ impl App {
             (KeyCode::Char('g'), _) | (KeyCode::Home, _) => self.set_sel(0),
             (KeyCode::Char('G'), _) | (KeyCode::End, _) => self.set_sel(usize::MAX),
             (KeyCode::Char(c @ ('d' | 'l' | 's' | 'c' | 'x')), KeyModifiers::NONE)
-                if !self.read_only =>
+                if self.allowed(c) =>
             {
                 self.begin(c)
             }
@@ -757,7 +795,7 @@ impl App {
             }
             Conn::Denied { forbidden: false } => Some((
                 Status::Blocked,
-                "token rejected · set $TIDETABLE_TOKEN".into(),
+                "token rejected or expired · set $TIDETABLE_TOKEN".into(),
             )),
             Conn::Denied { forbidden: true } => Some((
                 Status::Blocked,

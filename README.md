@@ -50,7 +50,7 @@ and is never defaulted.
 |---------|--------------|
 | `validate <file>` | JSON Schema check **plus** semantic checks: duplicate IDs, dangling prerequisites, cycles (between tasks, phases or both), task/phase ID mismatches |
 | `ready <file>` | Every task that can start right now. `--disjoint` narrows it to a set whose owned paths do not collide — the list that is actually safe to fan out |
-| `next <file>` | The single task to pick up. Resumes an `in_progress` task the caller may claim, else the lowest-numbered ready task |
+| `next <file>` | The single task to pick up. Resumes an `in_progress` task the caller may claim, else the first ready task in scheduling order |
 | `start <file> <id>` | Claim a task (`pending` → `in_progress`) under an owner and a lease. Refuses if prerequisites are unmet, if another agent holds a live claim, or if the task is `done`, waiting for a human look, `cancelled` or `moved` |
 | `done <file> <id>` | Finish a task, report what it unblocked, file its `--changelog` line under the phase release |
 | `look-defer <file> <id>` | Finished, but a person must check the running app: `in_progress` → `needs_human_look`. Unblocks dependents like `done`, so it takes `done`'s checks (no one else's live claim, no unmet prerequisites; `--force` overrides both) and refuses a `cancelled` or `moved` task. `--note` says what to check |
@@ -61,7 +61,8 @@ and is never defaulted.
 | `list <file>` | Status overview per phase, with a summary |
 | `parallel <file>` | Parallel groups, marking which members are runnable now |
 | `deps <file> <id>` | What a task waits on and what it unblocks |
-| `add <file> --phase <id> --title <t>` | Append a task. Accepts `--goal`, `--prereq` (repeatable), `--complexity`, `--agent`, `--parallel-group`, `--touches`, `--success`, and the [schedule fields](#dates-and-estimates) `--planned-start`, `--estimate`, `--due` |
+| `move <file> <id> <placement>` | Reorder a task within its phase using the same placement flags as `add`. |
+| `add <file> --title <t> [placement]` | Append with `--phase <id>` or choose a position below. Accepts `--goal`, `--prereq` (repeatable), `--complexity`, `--agent`, `--parallel-group`, `--touches`, `--success`, and the [schedule fields](#dates-and-estimates) `--planned-start`, `--estimate`, `--due` |
 | `edit <file> <id> [flags]` | Change a task's plan fields (`--title`, `--goal`, `--prereq`, `--complexity`, `--agent`, `--parallel-group`, `--touches`, `--success`, `--tests`, `--planned-start`, `--estimate`, `--due`, `--started`, `--completed`) and clear them with `--clear-touches`/`--clear-success`/`--clear-prereq`/`--clear-tests`/`--clear-parallel-group`/`--clear-planned-start`/`--clear-estimate`/`--clear-due`/`--clear-started`/`--clear-completed`. Never touches status or claims; a dangling or cyclic prerequisite is refused. Also `POST /api/<slug>/edit` |
 | `add-phase <file> --phase <id> --title <t>` | Insert a phase (`--goal`, `--prereq` repeatable phase IDs, `--after`/`--before` anchor, `--planned-start`, `--due`; also `POST /api/<slug>/add-phase`) |
 | `release <file> [phase]` | The tag a completed phase ships as. Prints it by default; `--tag` actually creates it |
@@ -107,9 +108,15 @@ That is what lets several agents share one file safely:
 - A crashed agent's task becomes claimable again when its lease expires — no
   human editing fields by hand.
 
-Name the agent with `--owner`, or `TIDETABLE_OWNER`; without either it is
+For local files, name the agent with `--owner` or `TIDETABLE_OWNER`. Otherwise it is
 `host:pid`. The lease is `--lease MINUTES`, or `TIDETABLE_LEASE_MINUTES`,
 default 60.
+
+On a multi-user hub, use a separate credential per worker and reuse it
+across commands. The hub verifies ownership independently of `--owner`.
+A Maintainer can recover a stranded claim with `reset --force --reason "Worker retired"`.
+See [claims and recovery](docs/multi-user.md#claims-and-recovery) and
+[credentials for parallel runs](docs/tkrun.md#running-tasks-in-parallel).
 
 ## Fanning Out Safely
 
@@ -126,11 +133,33 @@ directory containing the other (`src/routes/` collides with
 `src/routes/handlers.rs`). Letter case and `..` do not hide an overlap, `.` is
 the whole repo, and `*`, `?` and `**` conflict with any path they could match.
 Tasks already `in_progress` hold their paths too.
-Selection is greedy in ID order, so the answer is stable and the
-lowest-numbered task wins a contested path; everything skipped comes back under
+Selection is greedy in scheduling order. The first eligible task wins a
+contested path. Everything skipped comes back under
 `deferred` with what it collided with. Without `--disjoint`, overlaps are
 reported as a warning rather than silently ignored. `next --disjoint` applies
 the same rule to a single task.
+
+## Task placement
+
+```bash
+tidetable add docs/todo.json --before 7.1.3 --title "Check the import"
+tidetable add docs/todo.json --next --title "Repair the build"
+tidetable move docs/todo.json 7.1.3 --after 7.1.5
+tidetable move docs/todo.json 7.1.5 --position first
+```
+
+Choose one of `--before ID`, `--after ID`, `--position first`, `--position last`
+or `--next`. An anchor supplies the phase. For first or last, supply
+`--phase` when adding. Moves stay in the original phase to preserve IDs.
+
+`--next` inserts before the first runnable pending task, within the selected
+phase if specified. If none is ready, specify a phase to append there.
+Resumable claims, prerequisites and path conflicts still take precedence.
+
+The first explicit placement in a phase starts from numeric ID order and
+saves `task_order: "array"` on that phase. Subsequent scheduling follows
+the saved array within that phase. Phase priority stays numeric. Older
+clients ignore this field, so upgrade the scheduler as well as the editor.
 
 ## Unattended Runs
 
@@ -205,7 +234,7 @@ tidetable history docs/todo-v7.json --task 7.0.1
 ```
 
 Every change (`start`, `done`, `look-defer`, `look-clear`, `reset`, `status`, `add`,
-`edit`, `add-phase`, `release`) appends one JSON line to `<file>.events.jsonl`. Set `TIDETABLE_EVENTS=0` to turn it off (a hub still logs its own writes).
+`edit`, `move`, `add-phase`, `release`) appends one JSON line to `<file>.events.jsonl`. Set `TIDETABLE_EVENTS=0` to turn it off (a hub still logs its own writes).
 
 ## Which Model Runs a Task
 

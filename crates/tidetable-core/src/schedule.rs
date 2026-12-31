@@ -126,16 +126,22 @@ fn sort_by_id(tasks: &mut [Task]) {
     tasks.sort_by_cached_key(|t| id_key(t.id().unwrap_or_default()));
 }
 
-/// Every pending task whose task and phase prerequisites are all satisfied, in id order.
+/// Every pending task whose task and phase prerequisites are all satisfied, in scheduling order.
 pub fn ready_tasks(todo: &Todo) -> Vec<Task<'_>> {
     let finished = Finished::of(todo);
     let mut ready: Vec<_> = todo
         .tasks()
         .filter(|(p, t)| t.is(Status::Pending) && finished.blockers(*p, *t).is_empty())
-        .map(|(_, t)| t)
         .collect();
-    sort_by_id(&mut ready);
-    ready
+    ready.sort_by_cached_key(|(phase, task)| {
+        let key = if phase.data().get("task_order").and_then(Value::as_str) == Some("array") {
+            phase.id()
+        } else {
+            task.id()
+        };
+        id_key(key.unwrap_or_default())
+    });
+    ready.into_iter().map(|(_, task)| task).collect()
 }
 
 pub fn in_progress_tasks(todo: &Todo) -> Vec<Task<'_>> {

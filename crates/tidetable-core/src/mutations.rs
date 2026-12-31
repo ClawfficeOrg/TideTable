@@ -99,6 +99,14 @@ enum Action {
         force: bool,
     },
     Add(add::NewTask),
+    Move {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long)]
+        phase: Option<String>,
+        #[command(flatten)]
+        placement: add::Placement,
+    },
     AddPhase(add::NewPhase),
 }
 
@@ -215,6 +223,33 @@ impl Mutation {
             mut output, event, ..
         } = match &self.action {
             Action::Add(args) => args.apply(&mut todo, path)?,
+            Action::Move {
+                target,
+                phase,
+                placement,
+            } => {
+                let owner = target.owner.clone().unwrap_or_else(default_owner);
+                match placement.reorder(&mut todo, &target.id, phase.as_deref()) {
+                    Ok(result) => {
+                        let mut message = format!(
+                            "Moved task {} to position {}",
+                            target.id,
+                            result["index"].as_u64().unwrap() + 1
+                        );
+                        if let Some(warning) = result["warning"].as_str() {
+                            message.push('\n');
+                            message.push_str(warning);
+                        }
+                        let mut event = serde_json::json!({"event":"move","owner":owner});
+                        event
+                            .as_object_mut()
+                            .unwrap()
+                            .extend(result.as_object().unwrap().clone());
+                        Outcome::changed(message, event)
+                    }
+                    Err(reason) => Outcome::refuse(reason),
+                }
+            }
             Action::AddPhase(args) => args.apply(&mut todo),
             Action::Start { target, .. }
             | Action::Done { target, .. }

@@ -133,6 +133,17 @@ const STEPS: &[&str] = &[
     "add --phase 1.0 --title Default",
     "add --phase 2.0 --title Explicit --agent flagship",
     "add --phase 2.0 --title Scheduled --goal Ship --prereq 1.0.1 --prereq 1.0.2 --complexity High --touches x --touches y --success A --success B --parallel-group group --estimate 1h30m --planned-start 2035-01-01T12:30 --due 2035-01-03T10:15:00Z",
+    "add --before 1.0.1 --title Earlier",
+    "add --after 1.0.1 --title Later",
+    "add --phase 1.0 --position first --title First",
+    "add --phase 1.0 --position last --title Last",
+    "add --next --title Next",
+    "add --before 8.0.9 --title Invalid",
+    "move 1.0.1 --next",
+    "move 1.0.1 --after 1.0.2",
+    "move 1.0.1 --before 1.0.1",
+    "move 1.0.1 --phase 2.0 --position last",
+    "move 1.0.1 --position first",
 ];
 
 // Compare each transition, not just the final file. Only the wall clock changes

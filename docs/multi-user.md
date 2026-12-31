@@ -3,7 +3,42 @@
 The dashboard supports Authentik and Tidepool sign-in, project reads, invitations,
 team membership and role administration. Viewer, Developer and Maintainer all
 grant dashboard reads. CLI credentials can also grant writes subject to the
-current role. Full route enforcement and worker verification remain in Phase 6.
+current role. The Python hub enforces the route matrix below. Both hubs bind
+claims to verified workers. The full Rust multi-user rollout check is 6.0.9.
+
+## Project data and subscriptions
+
+Each HTTP method and route template needs an explicit entry in
+[`ROUTE_POLICY`](../tidetable/access.py). A missing entry denies access.
+The [contract fixture](../tests/fixtures/permissions.json) and
+[authorization tests](../tests/test_authorization.py) cover all routes and
+roles. Project reads, including history and sessions, require access before
+the hub opens the project file. The dashboard uses those same HTTP reads.
+The optional database projection contains all projects and must stay private.
+
+Discovery with no grants returns an empty list. A stream request without
+readable projects, or with even one unauthorized slug, returns 403. Otherwise
+the subscription starts with the requested projects or all currently readable
+ones. The hub checks grants on every poll, including idle polls, and before
+each replayed or live event. Losing any subscribed project ends the stream
+because its cursor covers the whole set. Reconnect for a fresh subscription
+after membership changes. Dashboard proofs also expire independently.
+
+## Client access and parallel jobs
+
+Use an individual read/write credential in TIDETABLE_TOKEN. The hub reports
+the principal, effective project roles, worker and available actions in the
+access field of list and sidebar responses. Older servers can omit it. The
+hub rechecks each request, including after a change of role. Keep the same
+credential across start and done. Changing the owner label does not transfer
+a claim. On a conflict, check the active worker and lease before retrying.
+
+For parallel TKRun jobs, supply TKRUN_WORKER_TOKENS as a JSON array of
+additional credentials for the same project, one per extra slot. For two
+jobs this means one primary token and one extra. Supply these via a secret
+manager. TKRun verifies distinct workers before starting, keeps a slot's
+credential through cleanup and strips the array from subprocess environments.
+Use a single job if only one bound credential is available.
 
 ## Run the dashboard
 
@@ -97,7 +132,8 @@ Revoke old credentials before reassigning a service name or restoring grants.
 People manage their own tokens. Admins may revoke any credential and rotate
 agent credentials. They cannot issue or rotate another person’s tokens.
 Rotation replaces the old secret immediately and keeps its principal, projects
-and scopes. The new expiry runs from rotation. Issue a separate credential
+and scopes. The replacement is a new worker. Finish or release active claims
+before rotating when possible. The new expiry runs from rotation. Issue a separate credential
 first if clients need a cutover window. The database stores only hashes and
 public identifiers. Use the public prefix to identify a token in the inventory
 and audit log. Back up `tokens.db` and `access.sqlite` together with the hub stopped.
@@ -114,10 +150,9 @@ management requires a signed session, including for users with CLI write scope.
    assign project roles. The first credential management request upgrades
    the token database in place. Existing unbound rows appear as legacy tokens
    to administrators. No identity is inferred from a project or an owner label.
-2. Issue a separate bound token for each person or agent. Finish outstanding
-   legacy claims or let their leases lapse before switching workers. Bound
-   claims include the verified principal before the client’s worker label.
-   Keep `TIDETABLE_OWNER` stable for each worker across CLI invocations.
+2. Issue one bound token per independent worker. Before upgrading, finish
+   outstanding label-based claims, reset them or let their leases lapse.
+   Reuse each worker's token across commands and reconnects.
 3. Replace each client’s `TIDETABLE_TOKEN`, restart long-running clients and
    verify `tidetable --server https://hub.example ready myproject` against
    the intended project. Revoke retired credentials by prefix.
@@ -131,11 +166,37 @@ management requires a signed session, including for users with CLI write scope.
    Bound credentials continue to honor role limits in both modes. Avoid
    downgrading to a binary that ignores principal bindings.
 
-## Planned access controls
+## Testing access controls
 
 The [permission fixture](../tests/fixtures/permissions.json) names every route by
 method and template. Use it as expected results for Python and Rust tests, independent
 of the implementation.
+
+## Claims and recovery
+
+Each bound credential selects one worker per project. The public claim
+identifier contains the verified principal, project slug and credential
+row ID. It contains no bearer secret. Two clients sharing a credential
+are the same worker, even when their `--owner` labels or hosts differ.
+Separate credentials for the same account identify different workers.
+
+Repeat `start` to renew your own live lease. After expiry, use `start` to
+acquire a fresh lease before finishing or deferring work. A heartbeat only
+updates presence. It cannot set a bound worker's task or lease expiry.
+
+To release a stranded claim, a Maintainer inspects the holder and event
+base, then resets against the observed base. For example, if the base was 42,
+
+```bash
+tidetable --server https://hub.example reset demo 1.0.1 --base 42 --force --reason "Worker laptop retired"
+```
+
+Review any conflict before retrying. The reset returns the task to pending.
+The new worker must claim it separately. For bound credentials, `--force`
+on `start`, `done`, `reset`, `look-defer` and `status` requires a Maintainer
+and a nonblank reason. Only reset can remove another worker's live claim.
+Successful overrides record the actor, worker, previous holder if any,
+reason and outcome in project history. Keep secrets out of the reason.
 
 ## Who is acting?
 

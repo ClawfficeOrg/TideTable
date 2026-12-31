@@ -473,8 +473,8 @@ def touch_conflicts(tasks: list[dict]) -> list[dict]:
 def disjoint_tasks(tasks: list[dict], claimed: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
     """Split `tasks` into a conflict-free set and the rest.
 
-    Greedy in the order given (id order from `ready_tasks`), so the answer is
-    stable across runs and the lowest-numbered task always wins a contested
+    Greedy in the order given (priority from `ready_tasks`), so the answer is
+    stable across runs and the first eligible task wins a contested
     path. Tasks already in progress hold their paths too — their agent is
     editing those files right now.
     """
@@ -543,14 +543,15 @@ def ready_tasks(data: dict) -> list[dict]:
     """Every pending task whose task and phase prerequisites are all satisfied."""
     done_ids = done_task_ids(data)
     done_phases = complete_phase_ids(data)
+    # Equal phase keys retain array order under the stable sort.
     ready = [
-        task
+        (id_key(phase["id"] if phase.get("task_order") == "array" else task["id"]), task)
         for phase, task in iter_tasks(data)
         if task.get("status") == "pending"
         and not blockers_for(task, phase, done_ids, done_phases)
     ]
-    ready.sort(key=lambda t: id_key(t["id"]))
-    return ready
+    ready.sort(key=lambda pair: pair[0])
+    return [task for _, task in ready]
 
 
 def in_progress_tasks(data: dict) -> list[dict]:
@@ -903,18 +904,7 @@ def tag_message(state: dict) -> str:
 
 def unblocked_by(data: dict, task_id: str) -> list[dict]:
     """Tasks that became runnable because task_id just finished."""
-    done_ids = done_task_ids(data)
-    done_phases = complete_phase_ids(data)
-    out = []
-    for phase, task in iter_tasks(data):
-        if task.get("status") != "pending":
-            continue
-        if task_id not in task.get("prerequisites", []):
-            continue
-        if not blockers_for(task, phase, done_ids, done_phases):
-            out.append(task)
-    out.sort(key=lambda t: id_key(t["id"]))
-    return out
+    return [task for task in ready_tasks(data) if task_id in task.get("prerequisites", [])]
 
 
 def next_task_id(phase: dict) -> str:
@@ -928,7 +918,7 @@ def next_task_id(phase: dict) -> str:
 
 
 def add_task(data: dict, phase_id: str, title: str, **fields) -> dict | None:
-    """Append a task to a phase. Returns the new task, or None if no such phase."""
+    """Insert at the resolved index or append. Return None for an unknown phase."""
     for phase in data.get("phases", []):
         if phase.get("id") != phase_id:
             continue
@@ -952,7 +942,9 @@ def add_task(data: dict, phase_id: str, title: str, **fields) -> dict | None:
         if fields.get("parallel_group"):
             task["parallel_group"] = fields["parallel_group"]
         task.update({k: fields[k] for k in SCHEDULE_FIELDS if fields.get(k)})
-        phase.setdefault("tasks", []).append(task)
+        tasks = phase.setdefault("tasks", [])
+        index = fields.get("index")
+        tasks.insert(len(tasks) if index is None else index, task)
         return task
     return None
 
@@ -1824,6 +1816,55 @@ def cmd_deps(args) -> int:
     return 0 if show_deps(data, args.task_id) else 1
 
 
+def placement(data: dict, phase_id: str | None = None, *, before: str | None = None,
+              after: str | None = None, position: str | None = None, next_task: bool = False,
+              moving: str | None = None) -> tuple[dict, int | None]:
+    """Resolve an insertion in the locked snapshot. Never renumber existing tasks."""
+    if sum(x is not None for x in (before, after, position)) + bool(next_task) > 1:
+        raise ValueError("choose only one placement")
+    if position is not None and position not in ("first", "last"):
+        raise ValueError("position must be first or last")
+    if next_task:
+        target = next((t for t in ready_tasks(data) if t["id"] != moving
+                       and (not phase_id or t["id"].rsplit(".", 1)[0] == phase_id)), None)
+        if target:
+            before = target["id"]
+        elif not phase_id:
+            raise ValueError("no runnable task to anchor --next; specify --phase")
+    anchor = before if before is not None else after
+    if anchor is not None:
+        if anchor == moving:
+            raise ValueError("cannot move a task relative to itself")
+        parent, _ = find_task(data, anchor)
+        if parent is None:
+            raise ValueError(f"anchor task {anchor} not found")
+        if phase_id and phase_id != parent["id"]:
+            raise ValueError("anchor must be in the same phase")
+        phase_id = parent["id"]
+    if not phase_id:
+        raise ValueError("specify --phase, --before, --after or --next")
+    phase = next((p for p in data["phases"] if p["id"] == phase_id), None)
+    if phase is None:
+        raise ValueError(f"phase {phase_id} not found")
+    if anchor is None and position is None and not next_task:
+        if moving:
+            raise ValueError("choose a placement for move")
+        return phase, None
+    tasks = phase.setdefault("tasks", [])
+    if phase.get("task_order") != "array":
+        tasks.sort(key=lambda t: id_key(t["id"]))
+        phase["task_order"] = "array"
+    remaining = [t for t in tasks if t["id"] != moving]
+    if anchor is not None:
+        index = next(i for i, t in enumerate(remaining) if t["id"] == anchor)
+        return phase, index + int(after is not None)
+    return phase, 0 if position == "first" else len(remaining)
+
+
+def placement_args(args) -> dict:
+    return dict(before=args.before, after=args.after, position=args.position, next_task=args.next)
+
+
 def cmd_add(args) -> int:
     lock = FileLock(args.todo_file)
     with lock:
@@ -1834,10 +1875,16 @@ def cmd_add(args) -> int:
             if find_task(data, dep)[1] is None:
                 print(f"Error: prerequisite {dep} does not exist")
                 return 1
+        try:
+            phase, index = placement(data, args.phase, **placement_args(args))
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            return 1
         task = add_task(
             data,
-            args.phase,
+            phase["id"],
             args.title,
+            index=index,
             goal=args.goal,
             prerequisites=args.prereq,
             complexity=args.complexity,
@@ -1856,9 +1903,46 @@ def cmd_add(args) -> int:
         save_todo(data, args.todo_file)
         record_event(args.todo_file, "add", task=task["id"],
                      owner=default_owner(), to="pending",
-                     complexity=task.get("complexity"), agent=task.get("agent"))
+                     complexity=task.get("complexity"), agent=task.get("agent"),
+                     **({"index": index} if index is not None else {}))
     derived = "" if args.agent else f" (tier {task['agent']} from complexity {task['complexity']})"
     print(f"✓ Added task {task['id']} — {task['title']}{derived}")
+    return 0
+
+
+def move_task(data: dict, task_id: str, phase_id: str | None = None, **options) -> dict:
+    phase, task = find_task(data, task_id)
+    if task is None:
+        raise ValueError(f"task {task_id} not found")
+    if phase_id and phase_id != phase["id"]:
+        raise ValueError("cross-phase moves would change the task ID")
+    tasks = phase["tasks"]
+    old = tasks.index(task)
+    _, index = placement(data, phase["id"], moving=task_id, **options)
+    tasks.remove(task)
+    tasks.insert(index, task)
+    result = {"task": task_id, "phase": phase["id"], "from_index": old, "index": index}
+    if task.get("status") == "pending" and any(
+            t["id"] in task.get("prerequisites", []) and t.get("status") not in ("done", LOOK)
+            for t in tasks[index + 1:]):
+        result["warning"] = "Unfinished prerequisites still run first."
+    return result
+
+
+def cmd_move(args) -> int:
+    with FileLock(args.todo_file) as lock:
+        report_lock(lock)
+        data = load_todo(args.todo_file)
+        try:
+            result = move_task(data, args.task_id, args.phase, **placement_args(args))
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            return 1
+        save_todo(data, args.todo_file)
+        record_event(args.todo_file, "move", owner=args.owner or default_owner(), **result)
+    print(f"Moved task {args.task_id} to position {result['index'] + 1}")
+    if "warning" in result:
+        print(result["warning"])
     return 0
 
 
@@ -2192,6 +2276,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add_command(name, help_text, *, task_id=False, json_out=False):
         p = sub.add_parser(name, help=help_text)
+        if name in ("start", "done", "look-defer", "reset", "status"):
+            p.add_argument("--reason", help="With --server: audit reason for a Maintainer override")
         p.add_argument("todo_file", nargs="?", help=TODO_FILE_HELP)
         if task_id:
             p.add_argument("task_id", help="Task ID")
@@ -2283,8 +2369,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = add_command("deps", "Dependency chain for a task", task_id=True, json_out=True)
     p.set_defaults(func=cmd_deps)
 
-    p = add_command("add", "Append a task to a phase")
-    p.add_argument("--phase", required=True, help="Phase ID to add to")
+    def add_placement(p):
+        p.add_argument("--phase", help="Phase ID (inferred from an anchor)")
+        group = p.add_mutually_exclusive_group()
+        group.add_argument("--before", metavar="TASK_ID", help="Insert before a task")
+        group.add_argument("--after", metavar="TASK_ID", help="Insert after a task")
+        group.add_argument("--position", choices=("first", "last"))
+        group.add_argument("--next", action="store_true", help="Before the first runnable pending task")
+        return p
+
+    p = add_placement(add_command("add", "Insert a task in a phase"))
     p.add_argument("--title", required=True, help="Task title")
     p.add_argument("--goal", help="Task goal")
     p.add_argument("--prereq", action="append", metavar="TASK_ID",
@@ -2298,6 +2392,9 @@ def build_parser() -> argparse.ArgumentParser:
     for flag, options in SCHEDULE_FLAGS:
         p.add_argument(flag, **options)
     p.set_defaults(func=cmd_add)
+
+    p = add_placement(add_base(add_owner(add_command("move", "Reorder a task within its phase", task_id=True))))
+    p.set_defaults(func=cmd_move)
 
     p = add_base(add_owner(add_command("edit", "Change a task's plan fields", task_id=True)))
     p.add_argument("--title", help="New title")

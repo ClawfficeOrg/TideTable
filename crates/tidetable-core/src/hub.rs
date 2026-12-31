@@ -44,6 +44,12 @@ pub(super) struct Hub {
 }
 pub(crate) type Failure = (u16, Value);
 pub(crate) type Api<T = Value> = Result<T, Failure>;
+pub(crate) struct Worker {
+    pub actor: String,
+    pub owner: String,
+    pub maintainer: bool,
+}
+
 pub(crate) fn error(code: u16, message: impl ToString) -> Failure {
     (code, json!({"error":message.to_string()}))
 }
@@ -143,6 +149,7 @@ pub(crate) const WRITES: &[&str] = &[
     "reset",
     "add",
     "add-phase",
+    "move",
     "edit",
     "look-defer",
     "look-clear",
@@ -214,9 +221,21 @@ async fn handler(State(hub): State<Arc<Hub>>, request: Request) -> Response {
             json!({"projects":projects})
         } else if method == "GET" {
             if verb == "next" {
-                user.namespace(&mut q, false);
+                if let Some(worker) = user.worker(slug) {
+                    q["owner"] = worker.owner.into();
+                } else if parts.headers.contains_key("X-TideTable-Proof")
+                    || text(&q, &["owner"]).is_some_and(|s| s.starts_with("worker:"))
+                {
+                    q.as_object_mut().unwrap().remove("owner");
+                }
             }
-            hub.read(slug, verb, &q)?
+            let mut payload = hub.read(slug, verb, &q)?;
+            if matches!(verb, "list" | "sidebar") {
+                if let Some(access) = user.client_access(slug) {
+                    payload["access"] = access;
+                }
+            }
+            payload
         } else {
             let raw = raw.map_err(|_| error(413, "request body is over 1048576 bytes"))?;
             let mut b: Value = if raw.trim_ascii().is_empty() {
@@ -229,9 +248,25 @@ async fn handler(State(hub): State<Arc<Hub>>, request: Request) -> Response {
                 return Err(error(400, "JSON body must be an object"));
             }
             user.check_write(slug, verb, &b)?;
-            user.namespace(&mut b, true);
+            let worker = user.worker(slug);
+            if let Some(w) = &worker {
+                for key in ["owner", "agent_id", "worker"] {
+                    b[key] = json!(w.owner);
+                }
+                b["actor"] = json!(w.actor);
+                if verb == "heartbeat" {
+                    for key in ["task", "task_id", "id", "lease_expires_at"] {
+                        b.as_object_mut().unwrap().remove(key);
+                    }
+                }
+            } else if ["owner", "actor", "agent_id", "agent"]
+                .iter()
+                .any(|k| text(&b, &[k]).is_some_and(|s| s.starts_with("worker:")))
+            {
+                return Err(error(403, "Reserved worker identity"));
+            }
             let path = hub.path(slug)?;
-            crate::mutations::hub::write(&path, &hub.sessions, slug, verb, &b)?
+            crate::mutations::hub::write(&path, &hub.sessions, slug, verb, &b, worker.as_ref())?
         };
         Ok(reply((200, data)))
     })

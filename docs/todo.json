@@ -1191,7 +1191,7 @@
         {
           "id": "6.0.5",
           "title": "Enforce project roles on every hub route and stream",
-          "status": "pending",
+          "status": "done",
           "goal": "Centralize authorization before reads and writes. Filter project lists, dashboard data, agent sessions, history and event replay by current grants. Recheck active subscriptions when permissions change.",
           "touches": [
             "tidetable/serve.py",
@@ -1209,12 +1209,15 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:03Z",
-          "updated_at": "2026-12-18T15:50:03Z"
+          "updated_at": "2026-12-31T00:52:14Z",
+          "started_at": "2026-12-31T00:44:50Z",
+          "changelog": "Centralized Python hub route permissions, rechecked grants before writes and on every stream poll and event, and tested discovery, session isolation, replay and revocation.",
+          "completed_at": "2026-12-31T00:52:14Z"
         },
         {
           "id": "6.0.6",
           "title": "Verify task ownership on the server and audit overrides",
-          "status": "pending",
+          "status": "done",
           "goal": "Derive the claim holder from the authenticated principal and a bound worker identity. Treat client owner, actor and host as display metadata only. Use existing locked transitions and lease rules for next, start, renew, done, reset, defer and retirement.",
           "touches": [
             "tidetable/serve.py",
@@ -1232,12 +1235,15 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:04Z",
-          "updated_at": "2026-12-18T15:50:04Z"
+          "updated_at": "2026-12-31T02:10:30Z",
+          "started_at": "2026-12-31T02:00:47Z",
+          "changelog": "Bound hub workers to verified credentials and projects in Python and Rust. Enforced live claims, protected renewals and audited Maintainer recovery with a required reason.",
+          "completed_at": "2026-12-31T02:10:30Z"
         },
         {
           "id": "6.0.7",
           "title": "Expose role-aware controls and stable worker sessions across clients",
-          "status": "pending",
+          "status": "done",
           "goal": "Show the signed-in user, effective permissions and verified claim holders. Support individual credentials and distinct concurrent workers in the CLI, TUI, sidebar and TKRun. Keep scheduling and permission decisions on the hub.",
           "touches": [
             "web/src",
@@ -1258,7 +1264,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:04Z",
-          "updated_at": "2026-12-18T15:50:04Z"
+          "updated_at": "2026-12-31T07:37:20Z",
+          "started_at": "2026-12-31T07:28:02Z",
+          "changelog": "show effective project access and bind parallel jobs to distinct workers",
+          "completed_at": "2026-12-31T07:37:20Z"
         },
         {
           "id": "6.0.8",
@@ -1340,6 +1349,101 @@
       "prerequisites": [
         "1.3",
         "1.4"
+      ]
+    },
+    {
+      "id": "6.2",
+      "title": "Granular task insertion and reordering",
+      "goal": "Choose where tasks run while preserving identity, dependencies and claims across local and hub clients.",
+      "tasks": [
+        {
+          "id": "6.2.1",
+          "title": "Schedule explicitly reordered phases in task array order",
+          "status": "done",
+          "goal": "Preserve legacy ID ordering until opted in. Respect prerequisites, active leases and path conflicts in Python and Rust.",
+          "touches": [],
+          "success": [],
+          "prerequisites": [],
+          "complexity": "Medium",
+          "agent": "mid_dev_agent",
+          "created_at": "2026-12-31T06:18:36Z",
+          "updated_at": "2026-12-31T06:21:05Z",
+          "started_at": "2026-12-31T06:18:37Z",
+          "changelog": "Honor explicit task array order in runnable work while keeping numeric order by default",
+          "completed_at": "2026-12-31T06:21:05Z"
+        },
+        {
+          "id": "6.2.2",
+          "title": "Insert tasks relative to anchors or runnable work",
+          "status": "done",
+          "goal": "Support add --before, --after, --position first or last and --next with stable IDs and validation.",
+          "touches": [],
+          "success": [],
+          "prerequisites": [
+            "6.2.1"
+          ],
+          "complexity": "Medium",
+          "agent": "mid_dev_agent",
+          "created_at": "2026-12-31T06:18:36Z",
+          "updated_at": "2026-12-31T06:22:36Z",
+          "started_at": "2026-12-31T06:21:05Z",
+          "changelog": "Insert tasks before or after an anchor, first, last or next without renumbering",
+          "completed_at": "2026-12-31T06:22:36Z"
+        },
+        {
+          "id": "6.2.3",
+          "title": "Reorder tasks without losing identity",
+          "status": "done",
+          "goal": "Add move with matching placement options, dependency warnings and history preservation. Resolve cross-phase moves against the ID invariant.",
+          "touches": [],
+          "success": [],
+          "prerequisites": [
+            "6.2.2"
+          ],
+          "complexity": "Medium",
+          "agent": "mid_dev_agent",
+          "created_at": "2026-12-31T06:18:37Z",
+          "updated_at": "2026-12-31T06:23:32Z",
+          "started_at": "2026-12-31T06:22:36Z",
+          "changelog": "Move tasks within a phase while preserving claims, history and dependency checks",
+          "completed_at": "2026-12-31T06:23:32Z"
+        },
+        {
+          "id": "6.2.4",
+          "title": "Expose placement through both hubs and remote clients",
+          "status": "done",
+          "goal": "Keep authorization, locking, event history and local and remote results consistent.",
+          "touches": [],
+          "success": [],
+          "prerequisites": [
+            "6.2.3"
+          ],
+          "complexity": "Medium",
+          "agent": "mid_dev_agent",
+          "created_at": "2026-12-31T06:18:37Z",
+          "updated_at": "2026-12-31T06:25:26Z",
+          "started_at": "2026-12-31T06:23:32Z",
+          "changelog": "Support placement and audited moves through Python and Rust hubs and remote clients",
+          "completed_at": "2026-12-31T06:25:26Z"
+        },
+        {
+          "id": "6.2.5",
+          "title": "Document and verify task ordering",
+          "status": "done",
+          "goal": "Cover CLI, parity, hub and regression tests. Document placement and compatibility for integrators.",
+          "touches": [],
+          "success": [],
+          "prerequisites": [
+            "6.2.4"
+          ],
+          "complexity": "Medium",
+          "agent": "mid_dev_agent",
+          "created_at": "2026-12-31T06:18:37Z",
+          "updated_at": "2026-12-31T06:31:11Z",
+          "started_at": "2026-12-31T06:25:26Z",
+          "changelog": "Document placement and verify scheduling, hub permissions, parity and package installation",
+          "completed_at": "2026-12-31T06:31:11Z"
+        }
       ]
     }
   ]

@@ -67,6 +67,7 @@ fn options(v: &'static str) -> Command {
         values.push("base");
     }
     if matches!(v, "start" | "done" | "status" | "reset" | "look-defer") {
+        values.push("reason");
         flags.push("force")
     }
     if matches!(v, "add" | "edit" | "add-phase") {
@@ -108,6 +109,13 @@ fn options(v: &'static str) -> Command {
         "look-defer" => values.push("note"),
         "look-clear" => flags.push("reject"),
         "add-phase" => values.extend(["before", "after"]),
+        "move" | "add" => {
+            if v == "move" {
+                values.push("phase");
+            }
+            values.extend(["before", "after", "position"]);
+            flags.push("next");
+        }
         "edit" => {
             values.extend(["tests", "started", "completed"]);
             flags.extend([
@@ -208,7 +216,7 @@ fn run(base: &str, token: &str, slug: &str, v: &'static str, args: Vec<&str>) ->
             Value::Null
         } else {
             match name {
-                "force" | "reject" => true.into(),
+                "force" | "reject" | "next" => true.into(),
                 "disjoint" => "1".into(),
                 "no-resume" => "0".into(),
                 "prereq" | "touches" | "success" => {

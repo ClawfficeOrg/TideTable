@@ -16,12 +16,16 @@ the `todo_file` argument becomes the project slug:
 ```bash
 export TIDETABLE_SERVER=https://tk.example.com
 export TIDETABLE_TOKEN=tk_xxxxxxxx.…      # a personal or agent token from Credentials
-export TIDETABLE_OWNER=laptop-claude-1     # stable agent name; claims are enforced hub-side
 
 tidetable ready tidetable --disjoint
 tidetable start tidetable 1.1.2 --lease 60
 tidetable done  tidetable 1.1.2 --changelog "..."
 ```
+
+Use one bound credential per worker. Reuse it across commands. A different
+credential for the same account cannot resume the claim. For recovery, a
+Maintainer uses `reset --force --reason "Worker retired"` with a current base.
+See [claims and recovery](multi-user.md#claims-and-recovery).
 
 To run the unattended runner against a hub project from a local checkout:
 
@@ -315,10 +319,12 @@ Serving requests does not start a projector.
 and the read-only dashboard. It is the single writer: GET routes
 (`ready`, `next`, `list`, `deps`, `history`, `look-queue`, `validate`, `parallel`, `conflicts`)
 call the CLI functions and return the `--json` shapes, beside `sidebar`, `sessions` and `base`; POST routes (`start`, `done`,
-`reset`, `status`, `add`, `add-phase`, `edit`, `look-defer`, `look-clear`) hold a server lock plus
+`reset`, `status`, `add`, `add-phase`, `move`, `edit`, `look-defer`, `look-clear`) hold a server lock plus
 `FileLock`, reload inside the lock, and enforce claim leases. `status` only retires a
 task (`cancelled`/`moved`; 400 otherwise) and, like `look-defer` and `done`, answers 409
-for another owner's live claim unless the body sets `force`; `look-defer` also answers
+for another bound worker's live claim even with `force`. Only a Maintainer's
+forced reset with a reason can recover it. Legacy unbound clients retain the
+older force behavior for legacy claims during migration. `look-defer` also answers
 422 for unmet prerequisites. `start` answers 409 for a task that is `done`,
 `needs_human_look`, `cancelled` or `moved`. `look-clear` takes a
 `reject` body flag (`tidetable look-clear SLUG ID --reject` over `--server`) to send the
@@ -377,7 +383,9 @@ and put `tidetable` on `PATH`.
 | `tidetable tui my-slug --server URL` (or `$TIDETABLE_SERVER`) | the hub project, with live updates on its event stream | start, done, defer, clear, reject |
 | any of the above plus `--local` | forces local even when `$TIDETABLE_SERVER` is exported | local set |
 
-Claims and finishes use one owner: `--owner`, else `$TIDETABLE_OWNER`, else `tui@<host>`. A task started by someone else must be finished by them, or by running the TUI with their `--owner`.
+Local TUI claims use `--owner`, then `$TIDETABLE_OWNER`, then `tui@<host>`.
+On a hub with bound credentials, use the same credential to resume a task.
+Copying its displayed owner does not transfer the claim.
 
 In the list/detail view the divider drags with the mouse, or `[` and `]` nudge it. Under 110 columns the detail panel sits under the list instead of beside it.
 
@@ -565,6 +573,29 @@ tidetable add my-todo.json --phase 7.1 \
 
 The new ID is the phase's highest sequence number plus one. Unknown
 prerequisites are rejected rather than written.
+
+### Inserting and moving tasks
+
+```bash
+tidetable add my-todo.json --after 7.1.3 --title "Review results"
+tidetable add my-todo.json --phase 7.1 --position first --title "Prepare input"
+tidetable move my-todo.json 7.1.4 --before 7.1.2
+tidetable move my-todo.json 7.1.4 --next
+```
+
+Send one of `before` or `after` (task ID), `position` (`first` or `last`),
+or `next` (boolean) with `POST /api/<slug>/add` or `POST /api/<slug>/move`.
+Both use the same management permission as editing. For a move include
+`task` and the observed event count as `base` to detect stale task writes.
+The result includes `phase`, `task`, zero-based `from_index` and `index`, and
+an optional dependency warning. Refresh the list after a write. Keep the
+returned array order when displaying tasks.
+
+An explicit placement sets `task_order` to `array` within one phase, starting
+from numeric ID order. Moves keep the phase and ID. For adds, an anchor
+selects its phase. Without a phase, `next` uses the first runnable pending
+task and fails if there is none. With a phase it searches there and falls
+back to appending. The scheduler still checks dependencies and claims.
 
 ### Editing a Task
 

@@ -169,6 +169,13 @@ class Credential:
     slugs: list[str]
     scopes: list[str]
     roles: dict[str, list[str]] = field(default_factory=dict)
+    credential_id: str = ""
+
+    def worker(self, slug: str) -> str:
+        """The row ID is public metadata. Only the verified secret selects the row."""
+        if not self.principal or not self.credential_id or slug not in self.slugs:
+            raise ValueError("Missing worker binding")
+        return f"worker:{self.principal}/{slug}/{self.credential_id}"
 
     def permits(self, slug: str | None, scope: str | None) -> bool:
         if scope and scope not in self.scopes and "*" not in self.scopes:
@@ -222,7 +229,7 @@ def identify(db_path: str | Path, presented: str) -> Credential | None:
     if not all(isinstance(items, list) and all(isinstance(i, str) for i in items)
                for items in (slugs, scopes)):
         return None
-    return Credential(principal, slugs, scopes)
+    return Credential(principal, slugs, scopes, credential_id=row["id"])
 
 
 def verify_token(db_path: str | Path, presented: str) -> tuple[list[str], list[str]] | None:
@@ -245,7 +252,7 @@ def resolve(db_path: str | Path, presented: str, access_db: Path | None) -> Cred
     except access.AccessError:
         return None
     allowed = {s: roles[s] for s in token.slugs if s in roles}
-    return Credential(token.principal, list(allowed), token.scopes, allowed)
+    return Credential(token.principal, list(allowed), token.scopes, allowed, token.credential_id)
 
 
 def authorize(db_path: str | Path, presented: str, slug: str | None = None,

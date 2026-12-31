@@ -95,10 +95,19 @@ pub struct PhaseProgress {
     pub complete: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+pub struct Access {
+    pub principal: Option<String>,
+    pub roles: Vec<String>,
+    pub worker: Option<String>,
+    pub actions: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Snapshot {
     /// The todo file stem, matching the CLI fallback.
     pub project: String,
+    pub access: Option<Access>,
     pub todo_file: String,
     pub in_progress: Vec<Running>,
     pub ready: Vec<TaskRef>,
@@ -532,6 +541,11 @@ pub fn build_snapshot(
     look: &Value,
 ) -> Result<Snapshot, SourceError> {
     let mut snap = Snapshot {
+        access: list
+            .get("access")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(|_| SourceError::Parse("Invalid hub access metadata".into()))?,
         project: todo
             .file_stem()
             .and_then(|s| s.to_str())
