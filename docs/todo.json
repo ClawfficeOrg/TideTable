@@ -1191,7 +1191,7 @@
         {
           "id": "6.0.5",
           "title": "Enforce project roles on every hub route and stream",
-          "status": "pending",
+          "status": "done",
           "goal": "Centralize authorization before reads and writes. Filter project lists, dashboard data, agent sessions, history and event replay by current grants. Recheck active subscriptions when permissions change.",
           "touches": [
             "tidetable/serve.py",
@@ -1209,7 +1209,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:03Z",
-          "updated_at": "2026-12-18T15:50:03Z"
+          "updated_at": "2026-12-31T00:52:14Z",
+          "started_at": "2026-12-31T00:44:50Z",
+          "changelog": "Centralized Python hub route permissions, rechecked grants before writes and on every stream poll and event, and tested discovery, session isolation, replay and revocation.",
+          "completed_at": "2026-12-31T00:52:14Z"
         },
         {
           "id": "6.0.6",

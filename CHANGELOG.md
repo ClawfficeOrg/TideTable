@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Python hub checks project roles against an explicit route policy.
+  It rechecks subscriptions while idle and before every replayed or live
+  event, closing the connection when a subscribed grant is lost.
 - `tidetable run` (short form `tt run`) starts the unattended runner. `init`, `stop`, `kill` and
   `adjudicate` are also top-level commands. The `tkrun` and `overnight`
   command groups still work. Existing config, run directories, branch names and owners

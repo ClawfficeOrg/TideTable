@@ -162,18 +162,6 @@ def stream_scope(headers: Mapping[str, str], wanted: list[str] | None,
     return wanted or visible, False
 
 
-def _bound_write_allowed(token: tokens_store.Credential, slug: str, route: str, body: dict) -> bool:
-    roles = token.roles.get(slug, [])
-    verb = route.rsplit("/", 1)[-1]
-    if _body_truthy(body.get("force")) and "Maintainer" not in roles:
-        return False
-    if verb in ("start", "done", "look-defer", "reset", "heartbeat"):
-        return access.can_write(roles)
-    if verb == "look-clear":
-        return bool({"Developer", "Maintainer"}.intersection(roles))
-    return verb in ("add", "add-phase", "move", "edit", "status") and "Maintainer" in roles
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser for `tidetable serve`."""
     parser = argparse.ArgumentParser(
@@ -398,7 +386,7 @@ def stream_events_since(slugs: list[str] | None, cursor: Cursor,
         latest = ""
         for event, end in events:
             latest = max(latest, str(event.get("at", "")))
-            found.append((latest, slug, {"slug": slug, **event}, end))
+            found.append((latest, slug, {**event, "slug": slug}, end))
     found.sort(key=lambda item: item[0])          # stable: log order holds within a slug
     out: list[tuple[dict, str]] = []
     for _, slug, event, end in found:
@@ -1312,30 +1300,31 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
-        if identity is not None:
-            # Reconnect through the proxy to recheck the browser session.
-            self.close_connection = True
-        self.send_header("Connection", "close" if identity else "keep-alive")
+        self.send_header("Connection", "close")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
+
+        def still_allowed() -> bool:
+            # A cursor describes every subscribed project, even on a single frame.
+            # End the whole subscription if any grant lapses. Reconnect for a new set.
+            if identity is None:
+                _, denied = stream_scope(self.headers, slugs, registry,
+                                         getattr(self.server, "tokens_db", None))
+                return not denied
+            try:
+                current = access.roles(access.database(registry), identity.principal)
+            except access.AccessError:
+                return False
+            return time.time() < identity.expires and set(slugs or ()).issubset(current)
+
+        self.close_connection = True
         try:
             next_beat = time.monotonic() + SSE_HEARTBEAT_INTERVAL
-            while identity is None or time.time() < identity.expires:
+            while still_allowed():
                 events, cursor = stream_events_since(slugs, cursor, registry)
-                if identity is not None and events:
-                    try:
-                        current = access.roles(access.database(registry), identity.principal)
-                    except access.AccessError:
-                        return
-                    if not set(slugs or ()).issubset(current):
-                        return
-                if identity is None:
-                    _, denied = stream_scope(self.headers, slugs, registry,
-                                             getattr(self.server, "tokens_db", None))
-                    if denied:
-                        self.close_connection = True
-                        return
                 for event, event_id in events:
+                    if not still_allowed():
+                        return
                     self.wfile.write(format_sse(event, event_id).encode("utf-8"))
                 if time.monotonic() >= next_beat:
                     self.wfile.write(b": heartbeat\n\n")
@@ -1515,6 +1504,12 @@ class _Handler(BaseHTTPRequestHandler):
         raw_path = urlsplit(self.path).path
         admin_handler = ADMIN_ROUTES.get((self.command, raw_path))
         if admin_handler:
+            # Admin handlers verify signed actions or the separate registration
+            # secret. A project credential never authorizes an admin action.
+            if access.ROUTE_POLICY.get((self.command, raw_path)) not in ("admin", "personal"):
+                self.close_connection = True
+                self._send_json(403, {"error": "Missing route policy"})
+                return
             getattr(self, admin_handler)()
             return
         route, slug = match_route(self.command, raw_path)
@@ -1532,8 +1527,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._send_json(404, {"error": "not found"})
             return
+        policy = access.ROUTE_POLICY.get((self.command, route))
         identity = None
         credential = None
+        role_denied = False
         proof = self.headers.get("X-TideTable-Proof")
         if proof is not None:
             identity = verify_dashboard(proof, self.path)
@@ -1544,7 +1541,8 @@ class _Handler(BaseHTTPRequestHandler):
             registry = getattr(self.server, "registry", DEFAULT_REGISTRY)
             projects = access.roles(access.database(registry), identity.principal)
             identity = DashboardIdentity(identity.principal, identity.expires, tuple(projects))
-            forbidden = slug is not None and slug not in identity.projects
+            forbidden = slug is not None and not access.permits(
+                self.command, route, projects.get(slug, []))
             ok = not forbidden
         else:
             required_scope = "read" if self.command == "GET" else "write"
@@ -1554,7 +1552,12 @@ class _Handler(BaseHTTPRequestHandler):
                 ok, forbidden = check_bearer(self.headers), False
             else:
                 ok = credential.permits(slug, required_scope)
+                if ok and slug is not None and credential.principal:
+                    role_denied = not access.permits(self.command, route, credential.roles.get(slug, []))
+                    ok = not role_denied
                 forbidden = not ok
+        if ok and policy not in ("read", "work", "review", "manage"):
+            ok, forbidden = False, True
         if not ok:
             # Drain the request body first: closing with it unread makes the kernel reset the
             # connection, and a POST client then sees ECONNRESET instead of the 401/403.
@@ -1568,12 +1571,9 @@ class _Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
             except (ValueError, OSError):
                 pass
-            self.send_response(403 if forbidden else 401)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(
-                b'{"error": "forbidden for this project/scope"}' if forbidden
-                else b'{"error": "unauthorized"}')
+            message = "forbidden for this project/scope" if forbidden else "unauthorized"
+            self._send_json(403 if forbidden else 401,
+                            {"error": "Missing project permission" if role_denied else message})
             return
         if self.command == "GET" and route == "/api/stream":
             query = dict(parse_qsl(urlsplit(self.path).query, keep_blank_values=True))
@@ -1623,7 +1623,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "JSON body must be an object"})
                 return
             if credential and credential.principal:
-                if not slug or not _bound_write_allowed(credential, slug, route, body):
+                # Reading the body can block while a credential or grant is revoked.
+                credential = _credential(self.headers, registry, getattr(self.server, "tokens_db", None))
+                if not credential or not credential.principal:
+                    self._send_json(401, {"error": "unauthorized"})
+                    return
+                if not slug or not credential.permits(slug, "write") or not access.permits(
+                        self.command, route, credential.roles.get(slug, []),
+                        force=_body_truthy(body.get("force"))):
                     self._send_json(403, {"error": "Missing project permission"})
                     return
                 # Namespace client worker labels so two accounts cannot share a claim

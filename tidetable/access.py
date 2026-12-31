@@ -11,6 +11,41 @@ from pathlib import Path
 from tidetable.cli import utc_now
 
 ROLES = ("Viewer", "Developer", "Maintainer")
+
+# Exact templates keep a new endpoint closed until its permission is chosen.
+GRANTS = {
+    "read": frozenset((*ROLES, "Agent")),
+    "work": frozenset(("Developer", "Maintainer", "Agent")),
+    "review": frozenset(("Developer", "Maintainer")),
+    "manage": frozenset(("Maintainer",)),
+    "personal": frozenset(ROLES),
+    "admin": frozenset(("Admin",)),
+}
+ROUTE_POLICY = {
+    ("GET", "/api/projects"): "read",
+    ("GET", "/api/stream"): "read",
+    **{("GET", "/api/{slug}/" + verb): "read" for verb in (
+        "ready", "next", "list", "deps", "history", "look-queue", "validate",
+        "parallel", "sessions", "sidebar", "base", "conflicts")},
+    **{("POST", "/api/{slug}/" + verb): "work" for verb in (
+        "start", "done", "reset", "look-defer", "heartbeat")},
+    ("POST", "/api/{slug}/look-clear"): "review",
+    **{("POST", "/api/{slug}/" + verb): "manage" for verb in (
+        "status", "add", "add-phase", "move", "edit")},
+    ("POST", "/api/credentials"): "personal",
+    ("GET", "/api/admin/access"): "admin",
+    ("POST", "/api/admin/access"): "admin",
+    ("POST", "/api/admin/projects"): "admin",
+    ("POST", "/api/admin/tokens"): "admin",
+}
+
+
+def permits(method: str, route: str, roles: list[str], *, force: bool = False) -> bool:
+    group = ROUTE_POLICY.get((method, route))
+    return bool(group and GRANTS[group].intersection(roles)
+                and (not force or GRANTS["manage"].intersection(roles)))
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0);
@@ -96,7 +131,7 @@ def roles(path: Path, uid: str) -> dict[str, list[str]]:
 
 
 def can_write(roles: list[str]) -> bool:
-    return bool({"Developer", "Maintainer", "Agent"}.intersection(roles))
+    return bool(GRANTS["work"].intersection(roles))
 
 
 def current_roles(db: sqlite3.Connection, uid: str) -> dict[str, list[str]]:
@@ -111,7 +146,8 @@ def current_roles(db: sqlite3.Connection, uid: str) -> dict[str, list[str]]:
             SELECT DISTINCT project,role FROM grants
             WHERE target=? OR target IN (SELECT team FROM members WHERE user=?)
             ORDER BY project,role""", (uid, uid)):
-        result.setdefault(project, []).append(role)
+        if role in ROLES:
+            result.setdefault(project, []).append(role)
     return result
 
 

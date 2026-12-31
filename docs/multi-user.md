@@ -3,7 +3,25 @@
 The dashboard supports Authentik and Tidepool sign-in, project reads, invitations,
 team membership and role administration. Viewer, Developer and Maintainer all
 grant dashboard reads. CLI credentials can also grant writes subject to the
-current role. Full route enforcement and worker verification remain in Phase 6.
+current role. The Python hub enforces the route matrix below. Worker verification follows in 6.0.6.
+
+## Project data and subscriptions
+
+Each HTTP method and route template needs an explicit entry in
+[`ROUTE_POLICY`](../tidetable/access.py). A missing entry denies access.
+The [contract fixture](../tests/fixtures/permissions.json) and
+[authorization tests](../tests/test_authorization.py) cover all routes and
+roles. Project reads, including history and sessions, require access before
+the hub opens the project file. The dashboard uses those same HTTP reads.
+The optional database projection contains all projects and must stay private.
+
+Discovery with no grants returns an empty list. A stream request without
+readable projects, or with even one unauthorized slug, returns 403. Otherwise
+the subscription starts with the requested projects or all currently readable
+ones. The hub checks grants on every poll, including idle polls, and before
+each replayed or live event. Losing any subscribed project ends the stream
+because its cursor covers the whole set. Reconnect for a fresh subscription
+after membership changes. Dashboard proofs also expire independently.
 
 ## Run the dashboard
 

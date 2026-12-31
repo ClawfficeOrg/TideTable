@@ -101,6 +101,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(request("/api/alpha/list").status, 200)
         self.assertEqual(request("/api/alpha/start", "POST").status, 401)
         self.assertEqual(request("/api/stream?slugs=beta").status, 403)
-        stream = request("/api/stream")
-        self.assertEqual(stream.status, 200)
-        self.assertIn(b"alpha", stream.readline() + stream.readline())
+        with mock.patch.object(serve, "SSE_POLL_INTERVAL", 0.03):
+            stream = request("/api/stream")
+            self.assertEqual(stream.status, 200)
+            self.assertIn(b"alpha", stream.readline() + stream.readline())
+            # End the subscription before cleanup removes the live grants database.
+            with mock.patch.object(serve.access, "roles", return_value={}):
+                self.assertEqual(stream.read().strip(), b"")
