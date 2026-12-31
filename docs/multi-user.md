@@ -3,7 +3,8 @@
 The dashboard supports Authentik and Tidepool sign-in, project reads, invitations,
 team membership and role administration. Viewer, Developer and Maintainer all
 grant dashboard reads. CLI credentials can also grant writes subject to the
-current role. The Python hub enforces the route matrix below. Worker verification follows in 6.0.6.
+current role. The Python hub enforces the route matrix below. Both hubs bind
+claims to verified workers. The full Rust multi-user rollout check is 6.0.9.
 
 ## Project data and subscriptions
 
@@ -115,7 +116,8 @@ Revoke old credentials before reassigning a service name or restoring grants.
 People manage their own tokens. Admins may revoke any credential and rotate
 agent credentials. They cannot issue or rotate another person’s tokens.
 Rotation replaces the old secret immediately and keeps its principal, projects
-and scopes. The new expiry runs from rotation. Issue a separate credential
+and scopes. The replacement is a new worker. Finish or release active claims
+before rotating when possible. The new expiry runs from rotation. Issue a separate credential
 first if clients need a cutover window. The database stores only hashes and
 public identifiers. Use the public prefix to identify a token in the inventory
 and audit log. Back up `tokens.db` and `access.sqlite` together with the hub stopped.
@@ -132,10 +134,9 @@ management requires a signed session, including for users with CLI write scope.
    assign project roles. The first credential management request upgrades
    the token database in place. Existing unbound rows appear as legacy tokens
    to administrators. No identity is inferred from a project or an owner label.
-2. Issue a separate bound token for each person or agent. Finish outstanding
-   legacy claims or let their leases lapse before switching workers. Bound
-   claims include the verified principal before the client’s worker label.
-   Keep `TIDETABLE_OWNER` stable for each worker across CLI invocations.
+2. Issue one bound token per independent worker. Before upgrading, finish
+   outstanding label-based claims, reset them or let their leases lapse.
+   Reuse each worker's token across commands and reconnects.
 3. Replace each client’s `TIDETABLE_TOKEN`, restart long-running clients and
    verify `tidetable --server https://hub.example ready myproject` against
    the intended project. Revoke retired credentials by prefix.
@@ -154,6 +155,32 @@ management requires a signed session, including for users with CLI write scope.
 The [permission fixture](../tests/fixtures/permissions.json) names every route by
 method and template. Use it as expected results for Python and Rust tests, independent
 of the implementation.
+
+## Claims and recovery
+
+Each bound credential selects one worker per project. The public claim
+identifier contains the verified principal, project slug and credential
+row ID. It contains no bearer secret. Two clients sharing a credential
+are the same worker, even when their `--owner` labels or hosts differ.
+Separate credentials for the same account identify different workers.
+
+Repeat `start` to renew your own live lease. After expiry, use `start` to
+acquire a fresh lease before finishing or deferring work. A heartbeat only
+updates presence. It cannot set a bound worker's task or lease expiry.
+
+To release a stranded claim, a Maintainer inspects the holder and event
+base, then resets against the observed base. For example, if the base was 42,
+
+```bash
+tidetable --server https://hub.example reset demo 1.0.1 --base 42 --force --reason "Worker laptop retired"
+```
+
+Review any conflict before retrying. The reset returns the task to pending.
+The new worker must claim it separately. For bound credentials, `--force`
+on `start`, `done`, `reset`, `look-defer` and `status` requires a Maintainer
+and a nonblank reason. Only reset can remove another worker's live claim.
+Successful overrides record the actor, worker, previous holder if any,
+reason and outcome in project history. Keep secrets out of the reason.
 
 ## Who is acting?
 

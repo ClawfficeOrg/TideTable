@@ -26,6 +26,9 @@ An invalid override or a binary missing the `(rust)` version marker stops
 startup. A failed command is never replayed through the other backend.
 Local runs pass `--local`. Hub runs pass `--server` with the project slug
 and supply the token through the child environment.
+Give each independent hub runner a separate credential. A bound credential
+selects the same worker across restarts, regardless of the displayed owner.
+Jobs sharing a runner credential share that worker identity.
 
 ## Any repo, three steps
 

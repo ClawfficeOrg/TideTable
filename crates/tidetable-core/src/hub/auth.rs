@@ -21,6 +21,7 @@ pub(super) struct User {
     pub slugs: Option<Vec<String>>,
     scopes: Vec<String>,
     principal: Option<String>,
+    credential_id: String,
     roles: Grants,
 }
 
@@ -49,20 +50,13 @@ impl User {
         }
         Err(error(403, "Missing project permission"))
     }
-    pub fn namespace(&self, b: &mut Value, write: bool) {
-        if let Some(p) = &self.principal {
-            let keys: &[&str] = if write {
-                &["owner", "agent_id"]
-            } else {
-                &["owner"]
-            };
-            let worker = text(b, keys).unwrap_or_else(|| "default".into());
-            b["owner"] = format!("{p}/{worker}").into();
-            if write {
-                b["agent_id"] = b["owner"].clone();
-                b["actor"] = p.clone().into();
-            }
-        }
+    pub fn worker(&self, slug: &str) -> Option<Worker> {
+        let actor = self.principal.as_ref()?;
+        Some(Worker {
+            actor: actor.clone(),
+            owner: format!("worker:{actor}/{slug}/{}", self.credential_id),
+            maintainer: self.has(slug, &["Maintainer"]),
+        })
     }
 }
 
@@ -143,6 +137,7 @@ fn machine(h: &Hub, token: &str, strict: bool) -> Option<User> {
         slugs: Some(slugs),
         scopes: items("scopes")?,
         roles,
+        credential_id: r.get("id").ok()?,
         principal,
     })
 }

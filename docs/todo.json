@@ -1217,7 +1217,7 @@
         {
           "id": "6.0.6",
           "title": "Verify task ownership on the server and audit overrides",
-          "status": "pending",
+          "status": "done",
           "goal": "Derive the claim holder from the authenticated principal and a bound worker identity. Treat client owner, actor and host as display metadata only. Use existing locked transitions and lease rules for next, start, renew, done, reset, defer and retirement.",
           "touches": [
             "tidetable/serve.py",
@@ -1235,7 +1235,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:04Z",
-          "updated_at": "2026-12-18T15:50:04Z"
+          "updated_at": "2026-12-31T02:10:30Z",
+          "started_at": "2026-12-31T02:00:47Z",
+          "changelog": "Bound hub workers to verified credentials and projects in Python and Rust. Enforced live claims, protected renewals and audited Maintainer recovery with a required reason.",
+          "completed_at": "2026-12-31T02:10:30Z"
         },
         {
           "id": "6.0.7",

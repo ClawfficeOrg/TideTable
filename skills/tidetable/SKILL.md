@@ -12,6 +12,12 @@ metadata:
 
 # TideTable Skill
 
+For bound hub credentials, use one credential per worker across calls.
+Use `start` to renew or reacquire a lease. Copying `--owner` cannot resume
+another worker's claim. Only a Maintainer can recover it with
+`reset --force --reason "Worker retired"` against the observed event base.
+Local files retain label-based claims.
+
 Use `tidetable` in scripts. The Python CLI also installs the alias `tt`, so
 `tt run` is shorthand for `tidetable run`. A development build whose
 `--version` ends in `(rust)` supports explicit local paths, `serve` and

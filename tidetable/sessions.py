@@ -184,7 +184,7 @@ def upsert_heartbeat(
     return result
 
 
-def clear_task(path: str | Path, agent_id: str, slug: str) -> dict | None:
+def clear_task(path: str | Path, agent_id: str, slug: str, task_id: str | None = None) -> dict | None:
     """Drop the task an agent holds in one project (done/reset path). Keeps the row.
 
     Returns the updated row, or None when the agent has never heartbeated there.
@@ -198,8 +198,9 @@ def clear_task(path: str | Path, agent_id: str, slug: str) -> dict | None:
         try:
             conn.execute("PRAGMA busy_timeout = 10000")
             cursor = conn.execute(
-                "UPDATE sessions SET task_id = NULL, last_seen = ? WHERE slug = ? AND agent_id = ?",
-                (utc_now(), slug, agent),
+                "UPDATE sessions SET task_id = NULL, lease_expires_at = NULL, last_seen = ? "
+                "WHERE slug = ? AND agent_id = ? AND (? IS NULL OR task_id = ?)",
+                (utc_now(), slug, agent, task_id, task_id),
             )
             conn.commit()
             if cursor.rowcount == 0:

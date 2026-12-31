@@ -16,12 +16,16 @@ the `todo_file` argument becomes the project slug:
 ```bash
 export TIDETABLE_SERVER=https://tk.example.com
 export TIDETABLE_TOKEN=tk_xxxxxxxx.…      # a personal or agent token from Credentials
-export TIDETABLE_OWNER=laptop-claude-1     # stable agent name; claims are enforced hub-side
 
 tidetable ready tidetable --disjoint
 tidetable start tidetable 1.1.2 --lease 60
 tidetable done  tidetable 1.1.2 --changelog "..."
 ```
+
+Use one bound credential per worker. Reuse it across commands. A different
+credential for the same account cannot resume the claim. For recovery, a
+Maintainer uses `reset --force --reason "Worker retired"` with a current base.
+See [claims and recovery](multi-user.md#claims-and-recovery).
 
 To run the unattended runner against a hub project from a local checkout:
 
@@ -318,7 +322,9 @@ call the CLI functions and return the `--json` shapes, beside `sidebar`, `sessio
 `reset`, `status`, `add`, `add-phase`, `move`, `edit`, `look-defer`, `look-clear`) hold a server lock plus
 `FileLock`, reload inside the lock, and enforce claim leases. `status` only retires a
 task (`cancelled`/`moved`; 400 otherwise) and, like `look-defer` and `done`, answers 409
-for another owner's live claim unless the body sets `force`; `look-defer` also answers
+for another bound worker's live claim even with `force`. Only a Maintainer's
+forced reset with a reason can recover it. Legacy unbound clients retain the
+older force behavior for legacy claims during migration. `look-defer` also answers
 422 for unmet prerequisites. `start` answers 409 for a task that is `done`,
 `needs_human_look`, `cancelled` or `moved`. `look-clear` takes a
 `reject` body flag (`tidetable look-clear SLUG ID --reject` over `--server`) to send the
@@ -377,7 +383,9 @@ and put `tidetable` on `PATH`.
 | `tidetable tui my-slug --server URL` (or `$TIDETABLE_SERVER`) | the hub project, with live updates on its event stream | start, done, defer, clear, reject |
 | any of the above plus `--local` | forces local even when `$TIDETABLE_SERVER` is exported | local set |
 
-Claims and finishes use one owner: `--owner`, else `$TIDETABLE_OWNER`, else `tui@<host>`. A task started by someone else must be finished by them, or by running the TUI with their `--owner`.
+Local TUI claims use `--owner`, then `$TIDETABLE_OWNER`, then `tui@<host>`.
+On a hub with bound credentials, use the same credential to resume a task.
+Copying its displayed owner does not transfer the claim.
 
 In the list/detail view the divider drags with the mouse, or `[` and `]` nudge it. Under 110 columns the detail panel sits under the list instead of beside it.
 

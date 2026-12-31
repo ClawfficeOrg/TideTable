@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Both hubs now identify a bound worker by principal, project and credential.
+  Use separate credentials for concurrent workers. Finish or reset old claims
+  first, or let them expire. Maintainer overrides require `--reason` and
+  recovering someone else's live claim requires an explicit forced reset.
 - The Python hub checks project roles against an explicit route policy.
   It rechecks subscriptions while idle and before every replayed or live
   event, closing the connection when a subscribed grant is lost.

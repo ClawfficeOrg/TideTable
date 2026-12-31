@@ -108,9 +108,14 @@ That is what lets several agents share one file safely:
 - A crashed agent's task becomes claimable again when its lease expires — no
   human editing fields by hand.
 
-Name the agent with `--owner`, or `TIDETABLE_OWNER`; without either it is
+For local files, name the agent with `--owner` or `TIDETABLE_OWNER`. Otherwise it is
 `host:pid`. The lease is `--lease MINUTES`, or `TIDETABLE_LEASE_MINUTES`,
 default 60.
+
+On a multi-user hub, use a separate credential per worker and reuse it
+across commands. The hub verifies ownership independently of `--owner`.
+A Maintainer can recover a stranded claim with `reset --force --reason "Worker retired"`.
+See [claims and recovery](docs/multi-user.md#claims-and-recovery).
 
 ## Fanning Out Safely
 

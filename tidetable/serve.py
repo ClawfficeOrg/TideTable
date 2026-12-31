@@ -268,10 +268,10 @@ def _note_heartbeat(sessions_db: str, agent_id: str, slug: str,
         pass
 
 
-def _note_release(sessions_db: str, agent_id: str, slug: str) -> None:
+def _note_release(sessions_db: str, agent_id: str, slug: str, task_id: str | None = None) -> None:
     """Best-effort task clear after done/reset. Never raises."""
     try:
-        sessions_store.clear_task(sessions_db, agent_id, slug)
+        sessions_store.clear_task(sessions_db, agent_id, slug, task_id)
     except Exception:
         pass
 
@@ -693,9 +693,33 @@ def _body_extras(body: Mapping[str, object]) -> dict:
     return extras
 
 
+_FORCE_VERBS = {"start", "done", "reset", "status", "look-defer"}
+
+
+def _claim_conflict(task: dict, verb: str, owner: str, maintainer: bool, force: bool,
+                    bound: bool) -> str | None:
+    """Hub-only authorization, after loading the current task under FileLock."""
+    if not bound:
+        # Legacy force remains available only for legacy work during migration.
+        if force and str(task.get("claimed_by", "")).startswith("worker:") and not cli.lease_expired(task):
+            return "Recover a bound claim with a Maintainer credential."
+        return None
+    if task.get("status") == "in_progress":
+        if verb == "reset" and maintainer and force:
+            return None
+        if cli.lease_expired(task) or not task.get("claimed_by"):
+            return "Claim expired. Start the task again before changing it."
+        if task["claimed_by"] != owner:
+            return "Another worker holds this task. Recover it with a Maintainer reset."
+    elif not maintainer:
+        return "Start the task first. This operation requires your live claim."
+    return None
+
+
 def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
                 registry: str = DEFAULT_REGISTRY,
-                sessions_db: str | None = None) -> tuple[int, dict]:
+                sessions_db: str | None = None, *,
+                credential: tokens_store.Credential | None = None) -> tuple[int, dict]:
     """Serve one POST write via the same locked reload-mutate-write path as the CLI.
 
     Each write holds the module-level ``_WRITE_LOCK`` (in-process threads) and
@@ -712,13 +736,14 @@ def handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
     could be saved; the HTTP layer answers those with a 503.
     """
     try:
-        return _handle_post(route, slug, body, registry, sessions_db)
+        return _handle_post(route, slug, body, registry, sessions_db, credential)
     except BadRequest as e:
         return 400, {"error": str(e)}
 
 
 def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None,
-                 registry: str, sessions_db: str | None) -> tuple[int, dict]:
+                 registry: str, sessions_db: str | None,
+                 credential: tokens_store.Credential | None) -> tuple[int, dict]:
     if slug is None:
         return 400, {"error": "missing slug"}
     todo_path = todo_path_for_slug(slug, registry)
@@ -727,6 +752,28 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
     data_in: dict = dict(body or {})
     owner = str(data_in.get("owner") or data_in.get("actor") or cli.default_owner())
     extras = _body_extras(data_in)
+    verb = route.rsplit("/", 1)[-1]
+    maintainer = False
+    if credential and credential.principal:
+        owner = credential.worker(slug)
+        maintainer = "Maintainer" in credential.roles[slug]
+        data_in.update(owner=owner, actor=credential.principal, agent_id=owner, worker=owner)
+        extras.update(actor=credential.principal, worker=owner)
+        if verb == "heartbeat":
+            # Presence is not a lease. Only a successful start sets the session task.
+            for key in ("task", "task_id", "id", "lease_expires_at"):
+                data_in.pop(key, None)
+        if _body_truthy(data_in.get("force")):
+            if not maintainer:
+                return 403, {"error": "Missing project permission"}
+            if verb not in _FORCE_VERBS:
+                return 400, {"error": "Force is not supported for this operation"}
+            reason = data_in.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                return 400, {"error": "Force requires a nonempty reason"}
+            extras.update(reason=reason.strip(), outcome="applied")
+    elif owner.strip().startswith("worker:"):
+        return 403, {"error": "Reserved worker identity"}
     base = _parse_base(data_in.get("base"))
     if base is _BAD_BASE:
         return 400, {"error": "base must be a non-negative integer (GET /api/<slug>/base)"}
@@ -735,6 +782,8 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
     if route == "/api/{slug}/heartbeat":
         agent_id = str(data_in.get("agent_id") or data_in.get("owner")
                        or data_in.get("agent") or cli.default_owner()).strip()
+        if not credential and agent_id.startswith("worker:"):
+            return 403, {"error": "Reserved worker identity"}
         if not agent_id:
             return 400, {"error": "missing agent_id"}
         task_id = _text(data_in.get("task") or data_in.get("task_id")
@@ -780,12 +829,14 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                 refusal = cli.start_refusal(task)
                 if refusal:
                     return 409, {"error": refusal}
+                if credential:
+                    extras["previous_holder"] = task.get("claimed_by")
                 stolen_from = None
                 refreshed = False
                 if task.get("status") == "in_progress":
                     holder = task.get("claimed_by")
                     if holder == owner:
-                        refreshed = True
+                        refreshed = not credential or not cli.lease_expired(task)
                     elif not cli.claimable_by(task, owner):
                         return 409, {
                             "error": f"task {task_id} is held by {holder} "
@@ -803,8 +854,10 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                         **{"from": previous, "to": "in_progress"},
                         lease_expires_at=task.get("lease_expires_at"),
                         stolen_from=stolen_from,
-                        forced=True if blocked else None,
+                        forced=True if blocked or (credential and force) else None,
                         **extras)
+                if credential and stolen_from:
+                    _note_release(db, stolen_from, slug, task_id)
                 _note_heartbeat(db, owner, slug, data_in, task_id,
                                 task.get("lease_expires_at"))
                 return 200, {
@@ -845,6 +898,11 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                     stale = _stale_base(todo_path, route, task_id, base, owner, data_in)
                     if stale:
                         return stale
+                conflict = _claim_conflict(task, verb, owner, maintainer, force, bool(credential))
+                if conflict:
+                    return 409, {"error": conflict}
+                if credential:
+                    extras["previous_holder"] = task.get("claimed_by")
                 holder = task.get("claimed_by")
                 if (task.get("status") == "in_progress" and holder and holder != owner
                         and not cli.lease_expired(task) and not force):
@@ -869,9 +927,9 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                         changelog=changelog_text,
                         filed_under=filed_under,
                         phase_complete=True if phase_done else None,
-                        forced=True if blocked else None,
+                        forced=True if blocked or (credential and force) else None,
                         **extras)
-                _note_release(db, owner, slug)
+                _note_release(db, owner, slug, task_id if credential else None)
                 return 200, {
                     "task": task_id,
                     "unblocked": [{"id": t["id"], "title": t.get("title", "")}
@@ -902,6 +960,11 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                 stale = _stale_base(todo_path, route, task_id, base, owner, data_in)
                 if stale:
                     return stale
+                conflict = _claim_conflict(task, verb, owner, maintainer, force, bool(credential))
+                if conflict:
+                    return 409, {"error": conflict}
+                if credential:
+                    extras["previous_holder"] = task.get("claimed_by")
                 previous = task.get("status")
                 held_by = task.get("claimed_by")
                 if (previous == "in_progress" and held_by and held_by != owner
@@ -913,9 +976,10 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                 cli.set_status(data, task_id, "pending")
                 _commit(data, todo_path, "reset", task=task_id, owner=owner,
                         **{"from": previous, "to": "pending"},
-                        released_claim=held_by,
+                        released_claim=held_by, forced=True if credential and force else None,
                         **extras)
-                _note_release(db, owner, slug)
+                _note_release(db, (held_by or owner) if credential else owner, slug,
+                              task_id if credential else None)
                 return 200, {
                     "task": task_id,
                     "from": previous,
@@ -952,6 +1016,11 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                     stale = _stale_base(todo_path, route, task_id, base, owner, data_in)
                     if stale:
                         return stale
+                conflict = _claim_conflict(task, verb, owner, maintainer, force, bool(credential))
+                if conflict:
+                    return 409, {"error": conflict}
+                if credential:
+                    extras["previous_holder"] = task.get("claimed_by")
                 held = cli.live_claim_refusal(task, owner)
                 if held and not force:
                     return 409, {"error": f"{held}; status refused."}
@@ -961,8 +1030,10 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                 _commit(data, todo_path, "status", task=task_id, owner=owner,
                         **{"from": previous, "to": status},
                         moved_to=moved_to_text, released_claim=held_by,
-                        forced=True if held else None,
+                        forced=True if held or (credential and force) else None,
                         **extras)
+                if credential:
+                    _note_release(db, owner, slug, task_id)
                 return 200, {
                     "task": task_id,
                     "from": previous,
@@ -970,7 +1041,7 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                     "moved_to": moved_to_text,
                 }
 
-    if route in ("/api/{slug}/add", "/api/{slug}/move"):
+    if verb in ("add", "move"):
         phase_id = _opt_str(data_in, "phase", "phase_id")
         options = {key: _opt_str(data_in, key) for key in ("before", "after", "position")}
         options["next_task"] = _body_truthy(data_in.get("next"))
@@ -1137,6 +1208,11 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                     stale = _stale_base(todo_path, route, task_id, base, owner, data_in)
                     if stale:
                         return stale
+                conflict = _claim_conflict(task, verb, owner, maintainer, force, bool(credential))
+                if conflict:
+                    return 409, {"error": conflict}
+                if credential:
+                    extras["previous_holder"] = task.get("claimed_by")
                 # The same checks as done: a deferred task unblocks dependents as done does.
                 if previous in cli.RETIRE_STATUSES:
                     return 409, {"error": f"task {task_id} is {previous}. Use reset to reopen it first."}
@@ -1151,8 +1227,10 @@ def _handle_post(route: str, slug: str | None, body: Mapping[str, object] | None
                 task["human_look"] = note or task.get("human_look", "")
                 _commit(data, todo_path, "look_defer", task=task_id, owner=owner,
                         **{"from": previous, "to": cli.LOOK}, note=note,
-                        forced=True if (held or blocked) else None,
+                        forced=True if held or blocked or (credential and force) else None,
                         **extras)
+                if credential:
+                    _note_release(db, owner, slug, task_id)
                 return 200, {
                     "task": task_id,
                     "from": previous,
@@ -1584,8 +1662,11 @@ class _Handler(BaseHTTPRequestHandler):
             query = dict(parse_qsl(urlsplit(self.path).query, keep_blank_values=True))
             registry = getattr(self.server, "registry", DEFAULT_REGISTRY)
             sessions_db = getattr(self.server, "sessions_db", None)
-            if credential and credential.principal and route == "/api/{slug}/next":
-                query["owner"] = f"{credential.principal}/{query.get('owner') or 'default'}"
+            if route == "/api/{slug}/next" and slug:
+                if credential and credential.principal:
+                    query["owner"] = credential.worker(slug)
+                elif identity or query.get("owner", "").strip().startswith("worker:"):
+                    query.pop("owner", None)
             try:
                 visible = None
                 if route == "/api/projects":
@@ -1633,14 +1714,9 @@ class _Handler(BaseHTTPRequestHandler):
                         force=_body_truthy(body.get("force"))):
                     self._send_json(403, {"error": "Missing project permission"})
                     return
-                # Namespace client worker labels so two accounts cannot share a claim
-                # by choosing the same owner. Worker authentication follows in 6.0.6.
-                worker = body.get("owner") or body.get("agent_id") or "default"
-                body["owner"] = f"{credential.principal}/{worker}"
-                body["agent_id"] = body["owner"]
-                body["actor"] = credential.principal
             try:
-                status, payload = handle_post(route, slug, body, registry, sessions_db)
+                status, payload = handle_post(route, slug, body, registry, sessions_db,
+                                              credential=credential if credential and credential.principal else None)
             except FileNotFoundError as e:
                 self._send_json(404, {"error": f"not found: {e.filename or e}"})
                 return

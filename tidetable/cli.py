@@ -2276,6 +2276,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add_command(name, help_text, *, task_id=False, json_out=False):
         p = sub.add_parser(name, help=help_text)
+        if name in ("start", "done", "look-defer", "reset", "status"):
+            p.add_argument("--reason", help="With --server: audit reason for a Maintainer override")
         p.add_argument("todo_file", nargs="?", help=TODO_FILE_HELP)
         if task_id:
             p.add_argument("task_id", help="Task ID")

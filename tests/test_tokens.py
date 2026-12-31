@@ -324,7 +324,7 @@ class StreamScopeTest(unittest.TestCase):
                 thread.join(timeout=5)
 
 
-class BoundCredentialsTest(unittest.TestCase):
+class BoundCredentialsFixture(unittest.TestCase):
     admin = "a" * 64
     person = "b" * 64
 
@@ -361,6 +361,8 @@ class BoundCredentialsTest(unittest.TestCase):
     def issue(self) -> dict:
         return self.manage("issue", slugs=["alpha"], scopes=["read", "write"])
 
+
+class BoundCredentialsTest(BoundCredentialsFixture):
     def test_rotation_and_revocation(self) -> None:
         first = self.issue()
         second = self.manage("rotate", prefix=first["prefix"])
@@ -495,7 +497,8 @@ class BoundCredentialsTest(unittest.TestCase):
         self.assertEqual(request(token, "alpha/start", {"task": "1.0.1", "force": True})[0], 403)
         status, result = request(token, "alpha/start", {"task": "1.0.1", "owner": "worker"})
         self.assertEqual(status, 200, result)
-        self.assertEqual(result["owner"], self.person + "/worker")
+        binding = tokens.resolve(self.db, token, self.access)
+        self.assertEqual(result["owner"], binding.worker("alpha"))
         self.assertEqual(request(token, "beta/list")[0], 403)
         self.assertEqual([p["slug"] for p in request(token, "projects")[1]["projects"]], ["alpha"])
         self.change("revoke", target=self.person, project="alpha")

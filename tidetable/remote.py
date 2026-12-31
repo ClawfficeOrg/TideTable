@@ -224,6 +224,8 @@ def build_request(args) -> tuple[str, str, dict]:
                 body[key] = getattr(args, key)
     if cmd in BASED and getattr(args, "base", None) is not None:
         body["base"] = args.base
+    if cmd in BASED and getattr(args, "reason", None) is not None:
+        body["reason"] = args.reason
 
     if query:
         path += "?" + urllib.parse.urlencode(query)

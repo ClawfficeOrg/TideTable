@@ -67,6 +67,7 @@ fn options(v: &'static str) -> Command {
         values.push("base");
     }
     if matches!(v, "start" | "done" | "status" | "reset" | "look-defer") {
+        values.push("reason");
         flags.push("force")
     }
     if matches!(v, "add" | "edit" | "add-phase") {

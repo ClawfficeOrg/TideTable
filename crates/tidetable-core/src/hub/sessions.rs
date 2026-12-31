@@ -71,8 +71,8 @@ pub(crate) fn update(
     }
     let result = if release {
         tx.execute(
-            "UPDATE sessions SET task_id=NULL,last_seen=? WHERE slug=? AND agent_id=?",
-            params![utc_now(), slug, agent],
+            "UPDATE sessions SET task_id=NULL,lease_expires_at=NULL,last_seen=? WHERE slug=? AND agent_id=? AND (?4 IS NULL OR task_id=?4)",
+            params![utc_now(), slug, agent, text(b, &["task", "task_id", "id"])],
         )
         .map_err(internal)?;
         Value::Null

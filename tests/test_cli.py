@@ -2939,6 +2939,26 @@ class TestRemoteClient(unittest.TestCase):
         code, out, _ = self.run_cli("conflicts", "demo")
         self.assertEqual(json.loads(out)["conflicts"], [])
 
+    def test_maintainer_reset_records_command_line_reason(self) -> None:
+        import sqlite3
+        from contextlib import closing
+        from tidetable import access, tokens
+
+        actor = "f" * 64
+        with closing(access._connect(Path(self.tmp.name) / "access.sqlite")) as db, db:
+            db.execute("INSERT INTO users VALUES (?, 'Manager', 'active', 0)", (actor,))
+            db.execute("INSERT INTO grants VALUES (?, 'demo', 'Maintainer')", (actor,))
+        tokens.init_db(self.tokens_db)
+        with closing(sqlite3.connect(self.tokens_db)) as db, db:
+            _, token, _ = tokens.issue(db, ["demo"], ["read", "write"], 1, actor)
+        self.assertEqual(self.run_cli("start", "demo", "1.0.1", "--owner", "retired")[0], 0)
+        code, out, err = self.run_cli("reset", "demo", "1.0.1", "--force",
+                                      "--reason", "Runner retired", token=token)
+        self.assertEqual(code, 0, out + err)
+        event = cli.read_events(self.todo_path)[-1]
+        self.assertEqual((event["actor"], event["previous_holder"], event["reason"]),
+                         (actor, "retired", "Runner retired"))
+
     def test_reset_without_base_fetches_one_and_refuses_a_live_claim(self):
         self.assertEqual(self.run_cli("start", "demo", "1.0.1", "--owner", "a")[0], 0)
         code, _, err = self.run_cli("reset", "demo", "1.0.1", "--owner", "b")
@@ -3033,6 +3053,9 @@ class TestRemoteClient(unittest.TestCase):
         self.assertTrue(path.startswith("/api/demo/next?"))
         for part in ("owner=w", "resume=0", "disjoint=1"):
             self.assertIn(part, path)
+        args = cli.build_parser().parse_args(
+            ["reset", "demo", "1.0.1", "--force", "--reason", "Worker retired"])
+        self.assertEqual(remote.build_request(args)[2]["reason"], "Worker retired")
         args = cli.build_parser().parse_args(
             ["add", "demo", "--phase", "1.0", "--title", "T", "--prereq", "a", "--prereq", "b"])
         _, _, body = remote.build_request(args)
