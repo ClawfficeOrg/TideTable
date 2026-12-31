@@ -1243,7 +1243,7 @@
         {
           "id": "6.0.7",
           "title": "Expose role-aware controls and stable worker sessions across clients",
-          "status": "pending",
+          "status": "done",
           "goal": "Show the signed-in user, effective permissions and verified claim holders. Support individual credentials and distinct concurrent workers in the CLI, TUI, sidebar and TKRun. Keep scheduling and permission decisions on the hub.",
           "touches": [
             "web/src",
@@ -1264,7 +1264,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:04Z",
-          "updated_at": "2026-12-18T15:50:04Z"
+          "updated_at": "2026-12-31T07:37:20Z",
+          "started_at": "2026-12-31T07:28:02Z",
+          "changelog": "show effective project access and bind parallel jobs to distinct workers",
+          "completed_at": "2026-12-31T07:37:20Z"
         },
         {
           "id": "6.0.8",

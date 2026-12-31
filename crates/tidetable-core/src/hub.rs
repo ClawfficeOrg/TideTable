@@ -229,7 +229,13 @@ async fn handler(State(hub): State<Arc<Hub>>, request: Request) -> Response {
                     q.as_object_mut().unwrap().remove("owner");
                 }
             }
-            hub.read(slug, verb, &q)?
+            let mut payload = hub.read(slug, verb, &q)?;
+            if matches!(verb, "list" | "sidebar") {
+                if let Some(access) = user.client_access(slug) {
+                    payload["access"] = access;
+                }
+            }
+            payload
         } else {
             let raw = raw.map_err(|_| error(413, "request body is over 1048576 bytes"))?;
             let mut b: Value = if raw.trim_ascii().is_empty() {

@@ -50,8 +50,28 @@ impl User {
         }
         Err(error(403, "Missing project permission"))
     }
+    pub fn client_access(&self, slug: &str) -> Option<Value> {
+        self.slugs.as_ref()?;
+        let mut roles = self.roles.get(slug).cloned().unwrap_or_default();
+        roles.sort();
+        let writable = self.scopes.iter().any(|s| s == "write" || s == "*")
+            && (self.principal.is_none() || self.has(slug, &["Developer", "Agent", "Maintainer"]));
+        let mut actions: Vec<_> = WRITES
+            .iter()
+            .copied()
+            .filter(|v| writable && self.check_write(slug, v, &Value::Null).is_ok())
+            .collect();
+        actions.sort();
+        Some(
+            json!({"principal":self.principal, "roles":roles, "actions":actions,
+            "worker":self.worker(slug).map(|w| w.owner)}),
+        )
+    }
     pub fn worker(&self, slug: &str) -> Option<Worker> {
         let actor = self.principal.as_ref()?;
+        if self.credential_id.is_empty() {
+            return None;
+        }
         Some(Worker {
             actor: actor.clone(),
             owner: format!("worker:{actor}/{slug}/{}", self.credential_id),
@@ -206,7 +226,9 @@ fn dashboard(h: &Hub, proof: &str, target: &str) -> Option<User> {
     let sub = verify(proof, target, None)?;
     let roles = grants(h, &sub)?;
     Some(User {
-        slugs: Some(roles.into_keys().collect()),
+        slugs: Some(roles.keys().cloned().collect()),
+        principal: Some(sub),
+        roles,
         scopes: vec!["read".into()],
         ..User::default()
     })

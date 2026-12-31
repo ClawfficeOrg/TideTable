@@ -296,7 +296,17 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect, big: bool) {
     let proj = format!(
         "{}  ·  {}",
         app.snap.project,
-        if app.snap.todo_file.is_empty() {
+        if let Some(a) = &app.snap.access {
+            format!(
+                "{} · {}",
+                if a.roles.is_empty() {
+                    "scoped".into()
+                } else {
+                    a.roles.join("+")
+                },
+                a.principal.as_deref().unwrap_or("legacy")
+            )
+        } else if app.snap.todo_file.is_empty() {
             "…".into()
         } else {
             app.snap.todo_file.clone()

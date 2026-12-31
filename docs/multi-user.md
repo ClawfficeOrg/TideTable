@@ -24,6 +24,22 @@ each replayed or live event. Losing any subscribed project ends the stream
 because its cursor covers the whole set. Reconnect for a fresh subscription
 after membership changes. Dashboard proofs also expire independently.
 
+## Client access and parallel jobs
+
+Use an individual read/write credential in TIDETABLE_TOKEN. The hub reports
+the principal, effective project roles, worker and available actions in the
+access field of list and sidebar responses. Older servers can omit it. The
+hub rechecks each request, including after a change of role. Keep the same
+credential across start and done. Changing the owner label does not transfer
+a claim. On a conflict, check the active worker and lease before retrying.
+
+For parallel TKRun jobs, supply TKRUN_WORKER_TOKENS as a JSON array of
+additional credentials for the same project, one per extra slot. For two
+jobs this means one primary token and one extra. Supply these via a secret
+manager. TKRun verifies distinct workers before starting, keeps a slot's
+credential through cleanup and strips the array from subprocess environments.
+Use a single job if only one bound credential is available.
+
 ## Run the dashboard
 
 Use a separate HTTPS hostname for the dashboard. Keep the machine API hostname

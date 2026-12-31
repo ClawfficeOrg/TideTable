@@ -28,6 +28,7 @@ fn snap() -> Snapshot {
     );
     Snapshot {
         project: "todo-tui".into(),
+        access: None,
         todo_file: "docs/todo.json".into(),
         in_progress: vec![
             Running {
@@ -422,6 +423,25 @@ fn selection_survives_reflow_between_modes() {
             "lost selection at {w}x{h}"
         );
     }
+}
+
+#[test]
+fn role_and_worker_gate_actions() {
+    let mut a = app(ModeArg::Standard);
+    a.tab = Tab::Now;
+    a.snap.access = Some(Access {
+        principal: Some("alice".into()),
+        roles: vec!["Developer".into()],
+        worker: Some("bot:2".into()),
+        actions: vec!["done".into(), "look-defer".into()],
+    });
+    assert!(!a.hints().contains("d done"));
+    a.snap.access.as_mut().unwrap().worker = Some("bot:1".into());
+    assert!(a.hints().contains("d done"));
+    a.snap.access.as_mut().unwrap().actions.clear();
+    assert!(a.hints().contains("read-only"));
+    a.tab = Tab::Upcoming;
+    assert!(!a.hints().contains("s start"));
 }
 
 #[test]

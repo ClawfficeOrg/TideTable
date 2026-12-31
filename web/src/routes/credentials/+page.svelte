@@ -108,7 +108,7 @@
             <p>No project grants for this account.</p>
           {/each}
         </div>
-        <label class="inline"><input type="checkbox" disabled={!writable} bind:checked={write} /> Allow writes</label>
+        {#if writable}<label class="inline"><input type="checkbox" bind:checked={write} /> Allow writes</label>{/if}
         <button disabled={!selected.length}>Issue token</button>
       </form>
 

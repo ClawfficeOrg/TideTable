@@ -9,13 +9,14 @@ except ImportError:
 import http.client
 import json
 import os
+import copy
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from tidetable import jsonio, serve
+from tidetable import jsonio, serve, tkrun
 
 try:
     from .test_tokens import BoundCredentialsFixture
@@ -42,7 +43,7 @@ class OwnershipTests(BoundCredentialsFixture):
         return self.server.server_address
 
     def call(self, token: str, verb: str, expected: int | None = 200, **fields: object) -> dict:
-        read = verb.split("?")[0] in ("next", "sessions", "history", "base")
+        read = verb.split("?")[0] in ("next", "sessions", "history", "base", "list", "sidebar")
         body = None if read else json.dumps({"task": "1.0.1", "owner": "same", **fields})
         with closing(http.client.HTTPConnection(*self.address, timeout=6)) as conn:
             conn.request("GET" if read else "POST", "/api/alpha/" + verb, body,
@@ -52,6 +53,40 @@ class OwnershipTests(BoundCredentialsFixture):
                 if expected is not None:
                     self.assertEqual(res.status, expected, (verb, data))
                 return dict(data, code=res.status)
+
+    def test_client_access_follows_grants_and_credentials(self):
+        access = self.call(self.first, "list")["access"]
+        self.assertEqual(access["principal"], self.person)
+        self.assertEqual(access["roles"], ["Developer"])
+        self.assertIn("look-clear", access["actions"])
+        self.assertNotIn("add", access["actions"])
+        self.assertEqual(access, self.call(self.first, "sidebar")["access"])
+        self.assertNotEqual(access["worker"], self.call(self.sibling, "list")["access"]["worker"])
+        self.assertEqual(self.call(self.first, "start")["owner"], access["worker"])
+        reader = self.manage("issue", slugs=["alpha"], scopes=["read"])["token"]
+        self.assertEqual(self.call(reader, "list")["access"]["actions"], [])
+        self.change("grant", target=self.person, project="alpha", role="Viewer")
+        self.assertEqual(self.call(self.first, "list")["access"]["actions"], [])
+
+    def test_parallel_runner_credentials_across_cli_processes(self):
+        runner = object.__new__(tkrun.Runner)
+        runner.owner, runner.tt_exe, runner.root = "label", None, Path.cwd()
+        runner.job_count, runner.dry_run = 2, False
+        runner.hub = {"server": "http://%s:%s" % self.address, "project": "alpha", "token": self.first}
+        access = self.call(self.first, "list")["access"]
+        with mock.patch.dict(os.environ, TKRUN_WORKER_TOKENS=json.dumps([self.first])):
+            with self.assertRaisesRegex(RuntimeError, "distinct"):
+                runner.check_workers(access)
+        with mock.patch.dict(os.environ, TKRUN_WORKER_TOKENS=json.dumps([self.sibling])):
+            runner.check_workers(access)
+        self.assertEqual(runner.worker_tokens, [self.first, self.sibling])
+        job = copy.copy(runner)
+        job.hub = dict(runner.hub, token=runner.worker_tokens[1])
+        started = job.tk("start", "alpha", "1.0.1")
+        self.assertEqual(started.code, 0, started.err)
+        self.assertNotEqual(runner.tk("done", "alpha", "1.0.1").code, 0)
+        finished = job.tk("done", "alpha", "1.0.1")
+        self.assertEqual(finished.code, 0, finished.err)
 
     def test_concurrent_siblings_and_reconnect(self) -> None:
         barrier = threading.Barrier(2)

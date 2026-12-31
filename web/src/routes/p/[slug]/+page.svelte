@@ -21,28 +21,41 @@
   let live = false;
   let unsubscribe: (() => void) | null = null;
 
-  async function loadAll(target: string): Promise<void> {
-    const [projectList, readyPayload, history] = await Promise.all([
-      fetchProjectList(target),
-      fetchReady(target, true),
-      fetchHistory(target, 50)
-    ]);
-    list = projectList;
-    ready = readyPayload;
-    events = history;
-  }
+  let generation = 0;
+  let mounted = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
 
-  async function refresh(target: string): Promise<void> {
+  async function refresh(target: string, initial = false): Promise<void> {
+    const seq = ++generation;
     try {
-      const [projectList, readyPayload] = await Promise.all([
+      const [projectList, readyPayload, history] = await Promise.all([
         fetchProjectList(target),
-        fetchReady(target, true)
+        fetchReady(target, true),
+        initial ? fetchHistory(target, 50) : undefined
       ]);
+      if (seq !== generation) return;
       list = projectList;
       ready = readyPayload;
-    } catch {
-      // Keep stale view; next heartbeat/poll retries via replay.
+      if (history) {
+        events = history;
+        unsubscribe = subscribeSharedStream([target], onStreamEvent);
+      }
+      error = null;
+    } catch (e) {
+      if (seq !== generation) return;
+      clearView();
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      if (seq === generation) loading = false;
     }
+  }
+
+  function clearView(): void {
+    unsubscribe?.();
+    unsubscribe = null;
+    list = ready = null;
+    live = false;
+    events = [];
   }
 
   function onStreamEvent(event: StreamEvent): void {
@@ -65,20 +78,22 @@
   $: deferred = ready?.deferred ?? [];
   $: tail = [...events].reverse().slice(0, 20);
 
-  onMount(async () => {
-    try {
-      await loadAll(slug);
-      unsubscribe = subscribeSharedStream([slug], onStreamEvent);
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      loading = false;
-    }
+  $: if (mounted) {
+    clearView();
+    loading = true;
+    void refresh(slug, true);
+  }
+
+  onMount(() => {
+    mounted = true;
+    // Grants may change without producing a project event.
+    timer = setInterval(() => { if (!loading) void refresh(slug, !list); }, 30000);
   });
 
   onDestroy(() => {
+    ++generation;
+    clearInterval(timer);
     unsubscribe?.();
-    unsubscribe = null;
   });
 </script>
 
@@ -86,6 +101,9 @@
   <header>
     <div>
       <h1>Project {slug}</h1>
+      {#if list?.access}
+        <p>{list.access.roles.join(' + ') || 'Scoped credential'} · Dashboard is read only</p>
+      {/if}
       <nav>
         <a href="/">Fleet</a>
         <span class="muted"> · </span>
@@ -124,7 +142,11 @@
                 {#each phase.tasks as task (task.id)}
                   <tr>
                     <td class="id">{task.id}</td>
-                    <td>{task.title}</td>
+                    <td>{task.title}
+                      {#each ready?.in_progress.filter(t => t.id === task.id && t.claimed_by) ?? [] as claim}
+                        <div class="claim">{claim.lease_expired ? 'Expired' : 'Claimed by'} {claim.claimed_by}</div>
+                      {/each}
+                    </td>
                     <td><span class="status {statusClass(task.status)}">{task.status}</span></td>
                   </tr>
                 {/each}
@@ -199,6 +221,7 @@
 </main>
 
 <style>
+  .claim { overflow-wrap: anywhere; font-size: .875em; }
   main {
     max-width: 960px;
     margin: 2rem auto;

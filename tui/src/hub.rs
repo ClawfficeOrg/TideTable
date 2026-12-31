@@ -146,11 +146,12 @@ impl UreqHttp {
                     .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string));
                 match (code, msg) {
                     (401, _) => format!(
-                        "{AUTH_401} token rejected (HTTP 401); set --token or $TIDETABLE_TOKEN"
+                        "{AUTH_401} token rejected or expired (HTTP 401); set --token or $TIDETABLE_TOKEN"
                     ),
                     (403, _) => format!(
                         "{AUTH_403} no access to this project (HTTP 403); ask for a token scoped to it"
                     ),
+                    (409, _) => "Conflict (HTTP 409): refresh and check the active claim before retrying".into(),
                     (_, Some(m)) => m,
                     (c, None) => format!("hub answered HTTP {c}"),
                 }

@@ -291,6 +291,7 @@ def run_proc(argv: list[str], cwd: str | Path, stdin: str | None = None,
     if exe is None:
         return Proc(127, "", f"{argv[0]}: not found on PATH")
     full_env = {**os.environ, **(env or {})}
+    full_env.pop("TKRUN_WORKER_TOKENS", None)
     if drop:
         import fnmatch
         for name in [k for k in full_env if any(fnmatch.fnmatch(k.upper(), d.upper()) for d in drop)]:
@@ -836,6 +837,7 @@ class Runner:
             raise ValueError("review.phase.on_fail must be 'continue' or 'stop'")
         self.phase_reviewed: set[str] = set()
         par = self.cfg["parallel"]
+        self.worker_tokens: list[str] = []
         self.job_count = max(1, int(self.jobs or par.get("jobs", 1)))
         self.job_env = {k: str(v).replace("{home}", str(self.home)) for k, v in par.get("job_env", {}).items()}
         self.follow_prefix = ""
@@ -1910,6 +1912,34 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
         return "partial"
 
     # ── preflight, dry run, main loop
+    def check_workers(self, access: dict) -> None:
+        """A binding is issued by the hub. Owner labels cannot create more workers."""
+        if not access or self.dry_run:
+            return
+        if "start" not in access["actions"]:
+            raise RuntimeError("Hub credentials cannot start tasks. Check write scope and project role.")
+        if self.job_count == 1 or not access.get("worker"):
+            return
+        try:
+            extra = json.loads(os.environ.get("TKRUN_WORKER_TOKENS", "[]"))
+        except ValueError:
+            extra = None
+        if (not isinstance(extra, list) or len(extra) != self.job_count - 1
+                or not all(isinstance(t, str) and t.strip() for t in extra)):
+            raise RuntimeError(f"Set TKRUN_WORKER_TOKENS to a JSON array of {self.job_count - 1} "
+                               "additional project credentials, one per extra job.")
+        workers = {access["worker"]}
+        for token in extra:
+            probe = copy.copy(self)
+            probe.hub = dict(self.hub, token=token)
+            result = probe.tk("list", self.todo_arg, "--json")
+            info = json.loads(result.out).get("access", {}) if not result.code else {}
+            if (not info.get("worker") or info["worker"] in workers
+                    or "start" not in info.get("actions", [])):
+                raise RuntimeError("Each parallel worker needs a distinct, valid project write credential.")
+            workers.add(info["worker"])
+        self.worker_tokens = [self.hub["token"], *extra]
+
     def preflight(self) -> str:
         """Check the repo is safe to run in; returns the current branch."""
         if not shutil.which("git"):
@@ -1924,6 +1954,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
             if r.code:
                 raise RuntimeError(f"hub {self.hub['server']} project '{self.todo_arg}' "
                                    f"not reachable: {(r.err or r.out).strip()[-300:]}")
+            self.check_workers(json.loads(r.out).get("access", {}))
         elif not self.todo.is_file():
             raise RuntimeError(f"todo file missing: {self.todo}")
         base = self.base
@@ -2158,7 +2189,7 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
                     git(self.root, "merge", "--abort")
                     self.log(f"MERGE CONFLICT {tid}: kept {job.branch} at {job.root}; "
                              f"task back to pending ({(r.out + r.err).strip()[-200:]})")
-                    q = self.tk("reset", self.todo_arg, tid, "--owner", self.owner)
+                    q = job.tk("reset", job.todo_arg, tid, "--owner", job.owner)
                     if q.code:
                         self.log(f"WARN could not reopen {tid}: {q.out}{q.err}")
                     outcome, keep = "failed", True
@@ -2194,6 +2225,10 @@ TKRUN_SUMMARY: <one line, imperative, <= 72 chars: what you did>
                         self.log(f"SKIP {t['id']} - {e}")
                         counts["skipped"] += 1
                         continue
+                    if self.worker_tokens:
+                        used = {other.hub["token"] for _, other in inflight.values()}
+                        token = next(tkn for tkn in self.worker_tokens if tkn not in used)
+                        job.hub = dict(self.hub, token=token)
                     inflight[pool.submit(job.run_task, t)] = (t, job)
                 if not inflight:
                     break

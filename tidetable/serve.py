@@ -1682,6 +1682,20 @@ class _Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError as e:
                 self._send_json(500, {"error": f"invalid JSON: {e}"})
                 return
+            if status == 200 and slug and route in ("/api/{slug}/list", "/api/{slug}/sidebar"):
+                if identity or credential:
+                    roles = (projects if identity else credential.roles).get(slug, [])
+                    bound = credential and credential.principal
+                    writable = credential and credential.permits(slug, "write")
+                    payload["access"] = {
+                        "principal": identity.principal if identity else credential.principal or None,
+                        "roles": sorted(roles),
+                        "worker": credential.worker(slug) if bound else None,
+                        "actions": sorted(template.rsplit("/", 1)[1]
+                                          for method, template in access.ROUTE_POLICY
+                                          if method == "POST" and template.startswith("/api/{slug}/")
+                                          and writable and (not bound or access.permits(method, template, roles))),
+                    }
             self._send_json(status, payload)
             return
         if self.command == "POST" and route.startswith("/api/"):

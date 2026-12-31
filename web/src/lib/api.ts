@@ -28,6 +28,7 @@ export interface PhaseSummary {
 }
 
 export interface ListPayload {
+  access?: { principal: string | null; roles: string[]; actions: string[] };
   phases: PhaseSummary[];
   summary: Record<string, number>;
 }
@@ -44,6 +45,8 @@ export interface StreamEvent {
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path);
   if (res.status === 401) window.location.replace('/login');
+  if (res.status === 403) throw new Error('Access denied. Ask a project maintainer to check your role.');
+  if (res.status === 409) throw new Error('Conflict. Refresh and check the active claim.');
   if (!res.ok) {
     throw new Error(`GET ${path}: ${res.status}`);
   }
