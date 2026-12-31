@@ -166,7 +166,7 @@ management requires a signed session, including for users with CLI write scope.
    Bound credentials continue to honor role limits in both modes. Avoid
    downgrading to a binary that ignores principal bindings.
 
-## Planned access controls
+## Testing access controls
 
 The [permission fixture](../tests/fixtures/permissions.json) names every route by
 method and template. Use it as expected results for Python and Rust tests, independent

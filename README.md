@@ -115,7 +115,8 @@ default 60.
 On a multi-user hub, use a separate credential per worker and reuse it
 across commands. The hub verifies ownership independently of `--owner`.
 A Maintainer can recover a stranded claim with `reset --force --reason "Worker retired"`.
-See [claims and recovery](docs/multi-user.md#claims-and-recovery).
+See [claims and recovery](docs/multi-user.md#claims-and-recovery) and
+[credentials for parallel runs](docs/tkrun.md#running-tasks-in-parallel).
 
 ## Fanning Out Safely
 
