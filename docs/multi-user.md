@@ -3,8 +3,9 @@
 The dashboard supports Authentik and Tidepool sign-in, project reads, invitations,
 team membership and role administration. Viewer, Developer and Maintainer all
 grant dashboard reads. CLI credentials can also grant writes subject to the
-current role. The Python hub enforces the route matrix below. Both hubs bind
-claims to verified workers. The full Rust multi-user rollout check is 6.0.9.
+current role. Both hubs enforce the project route matrix below and bind
+claims to verified workers. The shared HTTP tests cover role changes,
+credential revocation, stream filtering, claim conflicts and audit identity.
 
 ## Project data and subscriptions
 
@@ -175,7 +176,14 @@ It seeds users and authorization codes inside Authentik. Discovery, PKCE
 exchange, signing, dashboard verification, cookies, invitations and live
 grant loss use the real provider and dashboard handler over loopback.
 Check interactive login and TLS separately on the target host. The harness
-removes its containers and database volume on exit.
+removes its containers and database volume on exit. Pass the path to a
+locally built Rust tidetable executable as the single argument to run the
+same rehearsal against Rust. Without an argument it uses Python.
+
+For offline parity, set TIDETABLE_PYTHON to the Python interpreter path and
+run `cargo test --locked --test hub` from `crates/tidetable-core/`. This runs
+the same permission fixture and recovery scenarios against the Rust server.
+Run Python unittest discovery as well to exercise the Python server.
 
 For the offline test with fixture identities, run
 `python -m unittest discover -s tests -p test_rollout.py`. It drains a legacy

@@ -281,6 +281,19 @@ def check_clients() -> None:
     import unittest
     from test_cli import TestRemoteClient, todo, task, phase
     from test_ownership import OwnershipTests
+    from test_authorization import AuthorizationTests
+    from multi_user.test_rollout import Rollout
+
+    class RustRollout(Rollout):
+        def server(self):
+            return server(self.root, True)
+
+    class RustAuthorization(AuthorizationTests):
+        def start_hub(self):
+            context = server(Path(self.registry).parent, True)
+            port = context.__enter__()
+            self.addCleanup(context.__exit__, None, None, None)
+            return "127.0.0.1", port
 
     class RustOwnership(OwnershipTests):
         def start_hub(self) -> tuple[str, int]:
@@ -318,7 +331,13 @@ def check_clients() -> None:
             return result.returncode, result.stdout, result.stderr
 
     suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
-                               for cls in (PythonClient, RustClient, RustOwnership))
+                               for cls in (PythonClient, RustClient, RustOwnership, RustRollout))
+    # Run wire-level cases only. The other tests patch Python dispatch internals.
+    for case in ("revoke_during_backlogged_replay", "replay_uses_registry_slug_even_if_log_has_a_slug",
+                 "discovery_and_reads_are_filtered_before_loading", "effective_action_contract",
+                 "agent_reads_only_its_project_and_cannot_clear_review",
+                 "idle_dashboard_and_token_streams_close_on_grant_loss"):
+        suite.addTest(RustAuthorization("test_" + case))
     if not unittest.TextTestRunner().run(suite).wasSuccessful():
         raise SystemExit(1)
 

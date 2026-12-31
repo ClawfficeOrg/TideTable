@@ -438,7 +438,11 @@ fn role_and_worker_gate_actions() {
     assert!(!a.hints().contains("d done"));
     a.snap.access.as_mut().unwrap().worker = Some("bot:1".into());
     assert!(a.hints().contains("d done"));
+    a.on_key(key(KeyCode::Char('d')));
+    assert!(a.dialog.is_some());
     a.snap.access.as_mut().unwrap().actions.clear();
+    a.on_key(key(KeyCode::Enter));
+    assert!(a.pending.is_none() && a.dialog.is_none());
     assert!(a.hints().contains("read-only"));
     a.tab = Tab::Upcoming;
     assert!(!a.hints().contains("s start"));

@@ -67,11 +67,15 @@ class AuthorizationTests(unittest.TestCase):
         db = serve.tokens_db_for_registry(self.registry)
         self.token = mint.manage(self.registry, db, self.user, {
             "action": "issue", "slugs": ["alpha"], "scopes": ["read", "write"]}, uuid4().hex)["token"]
+        self.address = self.start_hub()
+
+    def start_hub(self):
         self.server = serve.ThreadingHTTPServer(("127.0.0.1", 0), serve._Handler)
         self.server.registry = self.registry
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
+        return self.server.server_address
 
     def change(self, action: str, **fields: str) -> None:
         access.change(access.database(self.registry), self.admin, dict(action=action, **fields),
@@ -79,7 +83,7 @@ class AuthorizationTests(unittest.TestCase):
 
     def request(self, path: str, body: dict | None = None, *,
                 dashboard: bool = False) -> http.client.HTTPResponse:
-        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
+        conn = http.client.HTTPConnection(*self.address, timeout=5)
         self.addCleanup(conn.close)
         headers = ({"X-TideTable-Proof": test_auth.proof(path)} if dashboard else
                    {"Authorization": "Bearer " + self.token})
@@ -121,6 +125,37 @@ class AuthorizationTests(unittest.TestCase):
                         if route.split("/")[-1] in POLICY["forceRoutes"]:
                             self.assertEqual(self.request(path, {"force": "true"}).status,
                                              200 if role == "Maintainer" else 403)
+
+    def test_effective_action_contract(self):
+        db = serve.tokens_db_for_registry(self.registry)
+        mint.manage(self.registry, db, self.admin, {
+            "action": "grant-agent", "name": "bot", "project": "alpha"}, uuid4().hex)
+        for role in ("Maintainer", "Developer", "Viewer", "Agent"):
+            if role == "Agent":
+                self.token = mint.manage(self.registry, db, self.admin, {
+                    "action": "issue", "principal": "agent:bot", "slugs": ["alpha"],
+                    "scopes": ["read", "write"]}, uuid4().hex)["token"]
+            else:
+                self.change("grant", target=self.user, project="alpha", role=role)
+            info = json.load(self.request("/api/alpha/list"))["access"]
+            expected = []
+            for route, group in POLICY["routes"].items():
+                if not route.startswith("POST /api/{slug}/"):
+                    continue
+                verb = route.split("/")[-1]
+                path = "/api/alpha/" + verb
+                with self.subTest(role=role, verb=verb):
+                    if role in POLICY["grants"][group]:
+                        expected.append(verb)
+                    else:
+                        self.assertEqual(self.request(path, {}).status, 403)
+                    if role != "Maintainer" and verb in POLICY["forceRoutes"]:
+                        self.assertEqual(self.request(path, {"force": True}).status, 403)
+            self.assertEqual(info["actions"], sorted(expected))
+            self.assertEqual(info["roles"], [role])
+            dashboard = json.load(self.request("/api/alpha/list", dashboard=True))["access"]
+            self.assertEqual(dashboard["actions"], [])
+            self.assertIsNone(dashboard["worker"])
 
     def test_missing_policy_denies_known_route(self) -> None:
         with mock.patch.dict(access.ROUTE_POLICY):
@@ -164,8 +199,22 @@ class AuthorizationTests(unittest.TestCase):
     def test_replay_uses_registry_slug_even_if_log_has_a_slug(self) -> None:
         log = Path(self.registry).with_name("alpha.json.events.jsonl")
         log.write_text('{"event":"start","slug":"private"}\n', encoding="utf-8")
-        events, _ = serve.stream_events_since(["alpha"], {}, self.registry)
-        self.assertEqual(events[0][0]["slug"], "alpha")
+        stream = self.request("/api/stream?slugs=alpha")
+        self.assertEqual(stream.status, 200)
+        frame = stream.readline() + stream.readline() + stream.readline()
+        self.assertIn(b"alpha", frame)
+        self.assertNotIn(b"private", frame)
+
+    def test_revoke_during_backlogged_replay(self) -> None:
+        log = Path(self.registry).with_name("alpha.json.events.jsonl")
+        # Exceed socket buffers so the server cannot enqueue the entire replay.
+        row = json.dumps({"event": "payload", "text": "x" * 65536}) + "\n"
+        log.write_text(row * 160 + '{"event":"last-frame"}\n', encoding="utf-8")
+        stream = self.request("/api/stream?slugs=alpha")
+        self.assertEqual(stream.status, 200)
+        self.assertIn(b"payload", stream.readline() + stream.readline())
+        self.change("revoke", target=self.user, project="alpha")
+        self.assertFalse(b"last-frame" in stream.read(), "replay continued after revocation")
 
     def test_idle_dashboard_and_token_streams_close_on_grant_loss(self) -> None:
         with mock.patch.object(serve, "SSE_POLL_INTERVAL", 0.03):

@@ -14,6 +14,16 @@ from multi_user.test_rollout import Rollout
 
 
 def main():
+    case = Rollout
+    if len(sys.argv) > 1:
+        # Use the same port allocation and child process as the parity suite.
+        from parity.hub import server
+
+        class RustRollout(Rollout):
+            def server(self):
+                return server(self.root, True)
+
+        case = RustRollout
     project = "tt-rehearse-" + secrets.token_hex(6)
     os.environ.update(TT_KEY=secrets.token_hex(32), TT_PASS=secrets.token_hex(24))
 
@@ -37,8 +47,8 @@ def main():
             time.sleep(2)
         else:
             raise TimeoutError("Authentik did not start")
-        Rollout.live = True
-        suite = unittest.defaultTestLoader.loadTestsFromTestCase(Rollout)
+        case.live = True
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(case)
         if not unittest.TextTestRunner().run(suite).wasSuccessful():
             raise SystemExit(1)
     finally:

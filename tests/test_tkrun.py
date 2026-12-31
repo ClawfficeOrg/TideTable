@@ -1625,6 +1625,37 @@ class HubModeTests(unittest.TestCase):
             tkrun.Runner.tk(runner, "list", "p")
         self.assertEqual(ran.call_args.kwargs["env"]["TIDETABLE_ALLOW_HTTP"], "1")
 
+    def test_parallel_bound_workers(self):
+        from uuid import uuid4
+        from tidetable import access, mint
+
+        data = json.loads(self.hub_todo.read_text(encoding="utf-8"))
+        tasks = data["phases"][0]["tasks"]
+        tasks.append(dict(tasks[0], id="1.2", touches=["b/"]))
+        tasks[0]["touches"] = ["a/"]
+        self.hub_todo.write_text(json.dumps(data), encoding="utf-8")
+        registry = str(self.hub_todo.with_name("registry.json"))
+        db = str(self.hub_todo.with_name("tokens.db"))
+        actor = "d" * 64
+        with mock.patch.dict(os.environ, TK_MULTI_USER="1", TK_BOOTSTRAP_ADMIN=actor):
+            for command in (dict(action="bootstrap", name="Runner"),
+                            dict(action="grant", target=actor, project="hub", role="Developer")):
+                access.change(access.database(registry), actor, command, ["hub"], uuid4().hex)
+            spec = dict(action="issue", slugs=["hub"], scopes=["read", "write"])
+            first, second = [mint.manage(registry, db, actor, spec, uuid4().hex)["token"]
+                             for _ in range(2)]
+            self.s.env.update(TKRUN_WORKER_TOKENS=json.dumps([second]), STUB_PER_TASK="1",
+                              STUB_TRACK=str(self.s.root.parent / "track"), STUB_MEET="2")
+            code, out = self.run_hub("done", "--hours", "1", "--jobs", "2", token=first)
+        self.assertNotIn(first, out)
+        self.assertNotIn(second, out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([self.hub_status(t) for t in ("1.1", "1.2")], ["done", "done"], out)
+        rows = [json.loads(line) for line in self.hub_todo.with_suffix(".json.events.jsonl")
+                .read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len({r["worker"] for r in rows if r["event"] == "start"}), 2)
+        self.assertEqual({r["actor"] for r in rows}, {actor})
+
     def test_done_closes_the_task_on_the_hub_and_commits_code_locally(self):
         code, out = self.run_hub("done")
         self.assertEqual(code, 0, out)
