@@ -166,7 +166,37 @@ management requires a signed session, including for users with CLI write scope.
    Bound credentials continue to honor role limits in both modes. Avoid
    downgrading to a binary that ignores principal bindings.
 
-## Planned access controls
+## Rehearse migration and rollback
+
+With Docker Compose, Python and dashboard dependencies installed (npm ci in
+web/), run `python tests/multi_user/rehearse.py` from the repository root.
+The harness creates an isolated Compose project with Authentik and PostgreSQL.
+It seeds users and authorization codes inside Authentik. Discovery, PKCE
+exchange, signing, dashboard verification, cookies, invitations and live
+grant loss use the real provider and dashboard handler over loopback.
+Check interactive login and TLS separately on the target host. The harness
+removes its containers and database volume on exit.
+
+For the offline test with fixture identities, run
+`python -m unittest discover -s tests -p test_rollout.py`. It drains a legacy
+claim, races two workers, revokes an agent, restarts in strict mode and
+restores a stopped backup in compatibility mode.
+
+1. Pause writers, stop services and back up the registry, all referenced todos
+   and adjacent event logs, access, token and session databases (including
+   SQLite sidecars), dashboard-auth volume, configuration and pinned image
+   versions. Protect secrets separately. Preserve absolute paths on restore.
+2. After migration and revocations, take a second stopped backup. Restore
+   in isolation. Compare todo and event bytes, verify admin access with
+   bootstrap unset, check visible projects and confirm revoked tokens fail.
+   Older snapshots can re-enable credentials. Reapply later revocations and
+   reconcile newer work before reopening traffic.
+3. Prefer rolling back the mode with current data and a binding-aware binary.
+   Keep the hub isolated while testing legacy access. Verify an old owner
+   label cannot finish a bound claim and the correct worker can resume it.
+   Return to strict mode once clients have migrated.
+
+## Access controls
 
 The [permission fixture](../tests/fixtures/permissions.json) names every route by
 method and template. Use it as expected results for Python and Rust tests, independent

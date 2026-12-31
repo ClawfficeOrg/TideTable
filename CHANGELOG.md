@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Hub clients show roles and worker ownership. Parallel TKRun accepts
+  TKRUN_WORKER_TOKENS for distinct bound jobs. A disposable Authentik
+  rehearsal covers migration and recovery.
+
 - Both hubs now identify a bound worker by principal, project and credential.
   Use separate credentials for concurrent workers. Finish or reset old claims
   first, or let them expire. Maintainer overrides require `--reason` and

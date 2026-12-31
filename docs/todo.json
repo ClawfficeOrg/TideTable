@@ -1272,7 +1272,7 @@
         {
           "id": "6.0.8",
           "title": "Test and document multi-user rollout and recovery",
-          "status": "pending",
+          "status": "done",
           "goal": "Exercise a disposable Authentik deployment with two users, two projects and an agent. Document configuration, bootstrap, onboarding, migration of tokens and outstanding claims, revocation, backup and rollback.",
           "touches": [
             "tests/multi_user",
@@ -1293,7 +1293,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:05Z",
-          "updated_at": "2026-12-18T15:50:05Z"
+          "updated_at": "2026-12-31T07:42:26Z",
+          "started_at": "2026-12-31T07:37:22Z",
+          "changelog": "rehearse Authentik onboarding, migration and recovery",
+          "completed_at": "2026-12-31T07:42:26Z"
         },
         {
           "id": "6.0.9",

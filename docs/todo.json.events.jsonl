@@ -76,3 +76,5 @@
 {"at": "2026-12-31T06:31:11Z", "event": "done", "task": "6.2.5", "owner": "tt-order", "from": "in_progress", "to": "done", "changelog": "Document placement and verify scheduling, hub permissions, parity and package installation", "phase_complete": true}
 {"at": "2026-12-31T07:28:02Z", "event": "start", "task": "6.0.7", "owner": "codex-hub-607", "from": "pending", "to": "in_progress", "lease_expires_at": "2026-12-31T08:28:02Z"}
 {"at": "2026-12-31T07:37:20Z", "event": "done", "task": "6.0.7", "owner": "codex-hub-607", "from": "in_progress", "to": "done", "changelog": "show effective project access and bind parallel jobs to distinct workers"}
+{"at": "2026-12-31T07:37:22Z", "event": "start", "task": "6.0.8", "owner": "codex-hub-607", "from": "pending", "to": "in_progress", "lease_expires_at": "2026-12-31T08:37:22Z"}
+{"at": "2026-12-31T07:42:26Z", "event": "done", "task": "6.0.8", "owner": "codex-hub-607", "from": "in_progress", "to": "done", "changelog": "rehearse Authentik onboarding, migration and recovery"}

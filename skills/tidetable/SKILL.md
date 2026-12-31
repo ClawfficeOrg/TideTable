@@ -13,6 +13,8 @@ metadata:
 # TideTable Skill
 
 For bound hub credentials, use one credential per worker across calls.
+With parallel TKRun supply one additional credential per extra job via
+TKRUN_WORKER_TOKENS (JSON array). Keep credentials out of roadmaps and prompts.
 Use `start` to renew or reacquire a lease. Copying `--owner` cannot resume
 another worker's claim. Only a Maintainer can recover it with
 `reset --force --reason "Worker retired"` against the observed event base.

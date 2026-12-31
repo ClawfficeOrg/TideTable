@@ -219,7 +219,8 @@ and Tidepool operator login, team management and per-project access. It stays di
 unless you enable the `dashboard` Compose profile.
 
 Use **Credentials** in the dashboard to issue personal and service agent tokens.
-[Replace legacy credentials](docs/multi-user.md#replace-legacy-tokens) before
+[Rehearse the migration](docs/multi-user.md#rehearse-migration-and-rollback) and
+[replace legacy credentials](docs/multi-user.md#replace-legacy-tokens) before
 setting `TK_MULTI_USER=1` on the core. Until then the shared `TK_API_TOKEN`
 still opens every project and `tidetable mint-token <slug>` issues legacy tokens.
 
