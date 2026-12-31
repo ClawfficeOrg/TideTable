@@ -471,6 +471,11 @@ impl App {
         if self.read_only || self.is_denied() {
             return false;
         }
+        let selected = self.selected_entry();
+        self.allowed_for(verb, selected.as_ref().map(|entry| entry.id.as_str()))
+    }
+
+    fn allowed_for(&self, verb: char, task: Option<&str>) -> bool {
         let Some(access) = &self.snap.access else {
             return true;
         };
@@ -485,10 +490,10 @@ impl App {
         }
         if let Some(worker) = &access.worker {
             if matches!(verb, 'd' | 'l') {
-                return self.selected_entry().is_some_and(|e| {
-                    self.snap.in_progress.iter().any(|r| {
-                        r.id == e.id && !r.lease_expired && r.owner.as_ref() == Some(worker)
-                    })
+                return self.snap.in_progress.iter().any(|r| {
+                    Some(r.id.as_str()) == task
+                        && !r.lease_expired
+                        && r.owner.as_ref() == Some(worker)
                 });
             }
         }
@@ -617,6 +622,24 @@ impl App {
     }
 
     fn on_dialog_key(&mut self, k: KeyEvent) {
+        if k.code == KeyCode::Enter
+            && self.dialog.as_ref().is_some_and(|d| {
+                let verb = match d.action {
+                    Action::Done { .. } => 'd',
+                    Action::Defer { .. } => 'l',
+                    Action::Start { .. } => 's',
+                    Action::Clear { .. } | Action::Reject { .. } => 'c',
+                };
+                self.read_only || self.is_denied() || !self.allowed_for(verb, Some(d.action.id()))
+            })
+        {
+            self.dialog = None;
+            self.toast = Some((
+                "Access or claim changed. Refresh before retrying.".into(),
+                true,
+            ));
+            return;
+        }
         let Some(d) = self.dialog.as_mut() else {
             return;
         };

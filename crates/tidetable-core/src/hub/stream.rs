@@ -82,8 +82,18 @@ struct Subscription {
 }
 
 impl Subscription {
+    fn check_access(&self) -> Api<()> {
+        let user = auth::authorize(&self.hub, &self.headers, "", false, &self.target)?;
+        match &self.wanted {
+            Some(slugs) if slugs.iter().all(|s| user.visible(s)) => Ok(()),
+            None if user.slugs.is_none() => Ok(()),
+            _ => Err(auth::forbidden()),
+        }
+    }
+
     fn poll(&mut self) -> Api<Vec<String>> {
         let _guard = WRITER.read().map_err(internal)?;
+        self.check_access()?;
         let mut current = Cursor::new();
         let mut rows = vec![];
         for project in self.hub.projects()? {
@@ -108,16 +118,6 @@ impl Subscription {
                 event["slug"] = slug.into();
                 rows.push((latest.clone(), slug.to_owned(), event, end));
             }
-        }
-        // Check live grants after reading, before sending any data.
-        let user = auth::authorize(&self.hub, &self.headers, "", false, &self.target)?;
-        if self
-            .wanted
-            .as_ref()
-            .is_some_and(|w| w.iter().any(|s| !user.visible(s)))
-            || current.keys().any(|s| !user.visible(s))
-        {
-            return Err(auth::forbidden());
         }
         self.cursor.retain(|s, _| current.contains_key(s));
         rows.sort_by(|a, b| a.0.cmp(&b.0));
@@ -180,6 +180,13 @@ pub(super) fn open(
             let Ok((next, Ok(frames))) = result else { break };
             sub = next;
             for frame in frames {
+                // A slow reader can outlive its grant or proof mid-replay.
+                let checked = tokio::task::spawn_blocking(move || {
+                    let allowed = sub.check_access();
+                    (sub, allowed)
+                }).await;
+                let Ok((next, Ok(()))) = checked else { return };
+                sub = next;
                 yield Ok::<_, Infallible>(frame);
             }
             if beat.elapsed() >= Duration::from_secs(15) {

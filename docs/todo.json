@@ -1272,7 +1272,7 @@
         {
           "id": "6.0.8",
           "title": "Test and document multi-user rollout and recovery",
-          "status": "pending",
+          "status": "done",
           "goal": "Exercise a disposable Authentik deployment with two users, two projects and an agent. Document configuration, bootstrap, onboarding, migration of tokens and outstanding claims, revocation, backup and rollback.",
           "touches": [
             "tests/multi_user",
@@ -1293,12 +1293,15 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:05Z",
-          "updated_at": "2026-12-18T15:50:05Z"
+          "updated_at": "2026-12-31T07:42:26Z",
+          "started_at": "2026-12-31T07:37:22Z",
+          "changelog": "rehearse Authentik onboarding, migration and recovery",
+          "completed_at": "2026-12-31T07:42:26Z"
         },
         {
           "id": "6.0.9",
           "title": "Verify multi-user parity on the Rust hub",
-          "status": "pending",
+          "status": "done",
           "goal": "Apply the same identity, permission and ownership contract to the planned Rust server. Run the shared authorization fixtures and multi-user scenarios against both implementations before switching deployments.",
           "touches": [
             "crates/tidetable-core/src",
@@ -1317,7 +1320,10 @@
           "complexity": "High",
           "agent": "pro_dev_agent",
           "created_at": "2026-12-18T15:50:05Z",
-          "updated_at": "2026-12-18T15:50:05Z"
+          "updated_at": "2026-12-31T07:46:37Z",
+          "started_at": "2026-12-31T07:42:27Z",
+          "changelog": "verify multi-user parity and recheck grants during Rust stream replay",
+          "completed_at": "2026-12-31T07:46:37Z"
         },
         {
           "id": "6.0.10",
